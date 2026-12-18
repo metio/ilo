@@ -79,9 +79,10 @@ abstract class DockerComposeLike implements ComposeCLI {
   @Override
   public final List<String> attachArguments(final ComposeOptions options, final String containerName) {
     final var expand = OSSupport.expander();
+    // An explicit command is passed verbatim, not host-expanded, so its variables, globs and '$(...)'
+    // resolve inside the container where they are meant to apply.
     final var command = Optional.ofNullable(options.arguments)
         .filter(arguments -> !arguments.isEmpty())
-        .map(expand::expand)
         .orElseGet(() -> List.of(expand.expand(shell(options))));
     return flatten(
         of(name(), command()),
