@@ -30,7 +30,13 @@ public final class Docker extends DockerLike {
   // while a rootful daemon lists other 'name=' options without it. A response carrying no 'name='
   // option at all is not a Docker daemon answering — the podman 'docker' shim has no such field and
   // an unreachable daemon returns nothing — so the daemon is not treated as rootful.
+  // Docker Desktop also runs a rootful daemon, but inside a VM whose file sharing maps bind-mount
+  // ownership to the host user, so it needs no mapping either; it identifies itself as the operating
+  // system of the daemon.
   private boolean isRootfulDaemon(final Function<List<String>, String> capture) {
+    if (capture.apply(List.of(name(), "info", "--format", "{{.OperatingSystem}}")).contains("Docker Desktop")) {
+      return false;
+    }
     final var securityOptions = capture.apply(List.of(name(), "info", "--format", "{{.SecurityOptions}}"));
     return securityOptions.contains("name=") && !securityOptions.contains("rootless");
   }
