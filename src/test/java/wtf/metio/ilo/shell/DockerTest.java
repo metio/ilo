@@ -60,6 +60,18 @@ class DockerTest extends DockerLikeTCK {
   }
 
   @Test
+  @DisplayName("does not remap on Docker Desktop, whose VM file sharing maps bind-mount ownership")
+  void noMappingOnDockerDesktop() {
+    // Desktop runs a rootful daemon inside its VM, so its security options look rootful; only the
+    // operating system it reports tells it apart.
+    final Function<List<String>, String> capture = args -> args.contains("{{.OperatingSystem}}")
+        ? "Docker Desktop"
+        : "[name=seccomp,profile=unconfined name=cgroupns]";
+    assertEquals(RemoteUserMapping.NONE, tool().remoteUserMapping(true, "root", capture));
+    assertEquals(RemoteUserMapping.NONE, tool().remoteUserMapping(true, "node", capture));
+  }
+
+  @Test
   @DisplayName("does not remap when no Docker daemon answers with security options")
   void noMappingWithoutDockerSecurityOptions() {
     // The podman 'docker' shim has no SecurityOptions field and an unreachable daemon returns nothing;
