@@ -66,6 +66,18 @@ class ContainerProcessesTest {
     assertTrue(ContainerProcesses.hasSessions(HOST_PID_KEEPALIVE + "root 12399 12340 bash\n"));
   }
 
+  @Test
+  @DisplayName("treats a process reparented to a host-PID keepalive as infrastructure (docker top)")
+  void hostPidOrphanOfKeepalive() {
+    assertFalse(ContainerProcesses.hasSessions(HOST_PID_KEEPALIVE + "root 12400 12345 sleep 1000\n"));
+  }
+
+  @Test
+  @DisplayName("detects a session alongside a process reparented to a host-PID keepalive (docker top)")
+  void hostPidOrphanWithSession() {
+    assertTrue(ContainerProcesses.hasSessions(HOST_PID_KEEPALIVE + "root 12400 12345 sleep 1000\nroot 12399 12340 bash\n"));
+  }
+
   // --no-override-command on docker: no keepalive marker and host PIDs, so the container's own main
   // process is identified by its inspected host PID (5000 here) instead of PID 1.
   private static final String HOST_PID_MAIN_PROCESS = """
