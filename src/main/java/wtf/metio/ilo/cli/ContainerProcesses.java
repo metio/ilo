@@ -4,8 +4,10 @@
  */
 package wtf.metio.ilo.cli;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * Interprets a container runtime's {@code top} output to decide whether a session is attached. The
@@ -56,28 +58,36 @@ public final class ContainerProcesses {
     final var pid = indexOf(header, "PID");
     final var ppid = indexOf(header, "PPID");
     final var command = commandIndex(header);
-    return lines.stream()
+    final var rows = lines.stream()
         .skip(headerIndex + 1L)
-        .anyMatch(line -> isSession(line, pid, ppid, command, mainPid));
+        .filter(line -> !line.isBlank())
+        .map(line -> line.trim().split("\\s+"))
+        .toList();
+    final var keepalivePids = new HashSet<String>();
+    rows.stream()
+        .filter(columns -> isKeepaliveCommand(columns, command) && columns.length > pid)
+        .forEach(columns -> keepalivePids.add(columns[pid]));
+    return rows.stream().anyMatch(columns -> isSession(columns, pid, ppid, command, mainPid, keepalivePids));
   }
 
   // A process line is an attached session unless it belongs to the container's own infrastructure. The
   // keepalive is matched first by its command marker (so it is recognised under host PIDs as well as
   // container PIDs). Otherwise a process is infrastructure when it is the container's main process or a
-  // direct child of it — identified as PID 1 (container-namespace 'top', e.g. podman) or as the
-  // inspected main host PID (host-namespace 'top', e.g. docker), so both are covered symmetrically.
-  private static boolean isSession(final String line, final int pid, final int ppid, final int command, final String mainPid) {
-    if (line.isBlank()) {
-      return false;
-    }
-    final var columns = line.trim().split("\\s+");
+  // direct child of it, identified as PID 1 (container-namespace 'top', e.g. podman) or as the
+  // inspected main host PID (host-namespace 'top', e.g. docker), so both are covered symmetrically. A
+  // child of the keepalive is infrastructure too: the keepalive shell is the container's init, so a
+  // process a session daemonised is reparented to it, and under host PIDs its PPID is the keepalive's
+  // host PID rather than 1.
+  private static boolean isSession(final String[] columns, final int pid, final int ppid, final int command,
+                                   final String mainPid, final Set<String> keepalivePids) {
     if (isKeepaliveCommand(columns, command)) {
       return false;
     }
     if (columns.length <= Math.max(pid, ppid)) {
       return false;
     }
-    return !isMainProcess(columns[pid], mainPid) && !isMainProcess(columns[ppid], mainPid);
+    return !isMainProcess(columns[pid], mainPid) && !isMainProcess(columns[ppid], mainPid)
+        && !keepalivePids.contains(columns[ppid]);
   }
 
   // The keepalive marker is matched as a whole token within the command column (and the columns after
