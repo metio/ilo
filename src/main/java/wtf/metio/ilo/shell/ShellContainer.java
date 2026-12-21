@@ -83,7 +83,10 @@ final class ShellContainer {
     parts.addAll(expand.expand(options.runtimeOptions));
     parts.addAll(expand.expand(options.runtimeBuildOptions));
     parts.addAll(expand.expand(options.runtimeRunOptions));
-    parts.addAll(expand.expand(options.volumes));
+    // The volumes actually mounted, not the ones requested: --missing-volumes WARN drops a volume whose
+    // host directory is missing, and once that directory exists the container must be recreated with it.
+    final var missingVolumes = Objects.requireNonNullElse(options.missingVolumes, ShellVolumeBehavior.CREATE);
+    parts.addAll(missingVolumes.mountedVolumes(expand.expand(options.volumes)));
     parts.addAll(expand.expand(options.variables));
     parts.addAll(expand.expand(options.ports));
     parts.add(containerfileContent(containerfile));
