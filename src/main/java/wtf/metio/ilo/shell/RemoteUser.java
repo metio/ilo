@@ -40,18 +40,22 @@ final class RemoteUser {
       options.userMapping = RemoteUserMapping.NONE;
       return;
     }
+    // The image and Containerfile are probed and remapped as the runtime will see them, so a ${VAR} or
+    // $(cmd) in either is expanded once here, exactly as the pull, build and create arguments expand it.
+    final var expand = OSSupport.expander();
+    final var image = expand.expand(options.image);
+    final var containerfile = expand.expand(options.containerfile);
     final var autoDetect = Strings.isBlank(options.remoteUser);
     final var remoteUser = autoDetect
-        ? RemoteUserImage.imageUser(capture.apply(inspect(tool, options.image)))
+        ? RemoteUserImage.imageUser(capture.apply(inspect(tool, image)))
         : options.remoteUser;
     options.remoteUser = remoteUser;
     options.userMapping = tool.remoteUserMapping(true, remoteUser, capture);
     if (options.userMapping == RemoteUserMapping.REMAP) {
-      final var expand = OSSupport.expander();
-      options.userMapping = prepareRemap(tool, options, capture,
+      options.userMapping = prepareRemap(tool, options, image, containerfile, capture,
           expand.expand("$(id -u)"), expand.expand("$(id -g)"));
     } else if (autoDetect && remoteUser == null && options.userMapping == RemoteUserMapping.NONE
-        && !imagePresent(tool, options.image, capture)) {
+        && !imagePresent(tool, image, capture)) {
       // Auto-detection read no user, but only because the image is not available yet (a present root
       // image legitimately reads as no user and needs no alignment). Tell the user rather than
       // silently skipping the alignment they asked for.
@@ -66,27 +70,30 @@ final class RemoteUser {
    * cannot be performed but ownership can still be fixed, or {@code NONE} (with a warning) when the host
    * UID/GID cannot even be determined.
    *
-   * @param tool    The selected runtime.
-   * @param options The options to rewrite in place when a derived image is built.
-   * @param capture Runs a command line and returns its standard output.
-   * @param hostUid The host UID, expanded from {@code $(id -u)}.
-   * @param hostGid The host GID, expanded from {@code $(id -g)}.
+   * @param tool          The selected runtime.
+   * @param options       The options to rewrite in place when a derived image is built.
+   * @param image         The expanded image the remap derives from.
+   * @param containerfile The expanded Containerfile path the remap derives from, or blank for an image.
+   * @param capture       Runs a command line and returns its standard output.
+   * @param hostUid       The host UID, expanded from {@code $(id -u)}.
+   * @param hostGid       The host GID, expanded from {@code $(id -g)}.
    * @return The mapping to apply.
    */
   // visible for testing
   static RemoteUserMapping prepareRemap(final ShellCLI tool, final ShellOptions options,
+      final String image, final String containerfile,
       final Function<List<String>, String> capture, final String hostUid, final String hostGid) {
     if (!isNumeric(hostUid) || !isNumeric(hostGid)) {
       warn("ilo: could not determine your host UID/GID, so file-ownership alignment is skipped.");
       return RemoteUserMapping.NONE;
     }
-    if (!isRemappableName(options.remoteUser) || !imageHasUserTools(tool, options.image, capture)) {
+    if (!isRemappableName(options.remoteUser) || !imageHasUserTools(tool, image, capture)) {
       warn("ilo: cannot remap '" + options.remoteUser + "' to your IDs in this image; running as your "
           + "host UID/GID instead so project files stay owned by you.");
       return RemoteUserMapping.HOST_USER;
     }
     try {
-      RemoteUserImage.rewrite(options, hostUid, hostGid);
+      RemoteUserImage.rewrite(options, image, containerfile, hostUid, hostGid);
       return RemoteUserMapping.REMAP;
     } catch (final RuntimeIOException _) {
       warn("ilo: could not prepare the remap image; running as your host UID/GID instead so project "
@@ -112,7 +119,7 @@ final class RemoteUser {
     if (!creating || options.userMapping != RemoteUserMapping.KEEP_ID || !tool.supportsKeepIdUid()) {
       return;
     }
-    final var ids = capture.apply(userIds(tool, options.image, options.remoteUser));
+    final var ids = capture.apply(userIds(tool, OSSupport.expander().expand(options.image), options.remoteUser));
     options.remoteUid = RemoteUserImage.userId(ids, "uid");
     options.remoteGid = RemoteUserImage.userId(ids, "gid");
   }

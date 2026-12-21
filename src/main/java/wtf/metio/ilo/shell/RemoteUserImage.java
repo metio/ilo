@@ -106,15 +106,18 @@ final class RemoteUserImage {
    * the generated file, tags the result deterministically, and (for an image-based environment, which
    * has no build context of its own) builds from the generated file's directory.
    *
-   * @param options The options to rewrite in place.
-   * @param hostUid The host UID to give the user.
-   * @param hostGid The host GID to give the user.
+   * @param options       The options to rewrite in place.
+   * @param image         The expanded base image, used when no Containerfile is given.
+   * @param containerfile The expanded Containerfile path, or blank to derive from the image.
+   * @param hostUid       The host UID to give the user.
+   * @param hostGid       The host GID to give the user.
    */
-  static void rewrite(final ShellOptions options, final String hostUid, final String hostGid) {
-    final var onImage = Strings.isBlank(options.containerfile);
+  static void rewrite(final ShellOptions options, final String image, final String containerfile,
+      final String hostUid, final String hostGid) {
+    final var onImage = Strings.isBlank(containerfile);
     final var content = containerfile(
-        onImage ? options.image : null,
-        onImage ? null : read(options.containerfile),
+        onImage ? image : null,
+        onImage ? null : read(containerfile),
         options.remoteUser, hostUid, hostGid);
     final var file = write(content);
     options.image = tag(content);
