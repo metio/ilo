@@ -152,7 +152,7 @@ class RemoteUserImageTest {
       options.image = "python:3";
       options.remoteUser = "vscode";
 
-      RemoteUserImage.rewrite(options, "1000", "1000");
+      RemoteUserImage.rewrite(options, options.image, options.containerfile, "1000", "1000");
 
       assertAll("rewritten options",
           () -> assertTrue(options.image.startsWith("ilo-remote-user:"), options.image),
@@ -172,7 +172,7 @@ class RemoteUserImageTest {
       options.context = "/project";
       options.remoteUser = "node";
 
-      RemoteUserImage.rewrite(options, "501", "20");
+      RemoteUserImage.rewrite(options, options.image, options.containerfile, "501", "20");
 
       assertAll("layered options",
           () -> assertTrue(options.image.startsWith("ilo-remote-user:"), options.image),
@@ -195,7 +195,7 @@ class RemoteUserImageTest {
       options.image = "local/dev:latest";
       options.containerfile = "/does/not/exist/Containerfile";
       options.remoteUser = "node";
-      assertThrows(RuntimeIOException.class, () -> RemoteUserImage.rewrite(options, "1000", "1000"));
+      assertThrows(RuntimeIOException.class, () -> RemoteUserImage.rewrite(options, options.image, options.containerfile, "1000", "1000"));
     }
 
     @Test
@@ -208,7 +208,7 @@ class RemoteUserImageTest {
       final var options = new ShellOptions();
       options.image = "python:3";
       options.remoteUser = "node";
-      assertThrows(RuntimeIOException.class, () -> RemoteUserImage.rewrite(options, "1000", "1000"));
+      assertThrows(RuntimeIOException.class, () -> RemoteUserImage.rewrite(options, options.image, options.containerfile, "1000", "1000"));
     }
   }
 

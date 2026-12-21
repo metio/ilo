@@ -6,6 +6,8 @@ package wtf.metio.ilo.shell;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import uk.org.webcompere.systemstubs.jupiter.SystemStubsExtension;
@@ -14,6 +16,7 @@ import uk.org.webcompere.systemstubs.stream.SystemErr;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
 
@@ -137,7 +140,7 @@ class RemoteUserTest {
   @DisplayName("builds the derived image when the remap can be performed")
   void remapBuildsDerivedImage() {
     final var options = options(true, "node", "python:3");
-    assertEquals(RemoteUserMapping.REMAP, RemoteUser.prepareRemap(new Docker(), options, CAPTURE, "1000", "1000"));
+    assertEquals(RemoteUserMapping.REMAP, RemoteUser.prepareRemap(new Docker(), options, options.image, options.containerfile, CAPTURE, "1000", "1000"));
     assertTrue(options.image.startsWith("ilo-remote-user:"), options.image);
   }
 
@@ -145,7 +148,7 @@ class RemoteUserTest {
   @DisplayName("falls back to the host user when the image lacks usermod/groupmod")
   void remapWithoutUserToolsFallsBackToHostUser() {
     final var options = options(true, "node", "python:3");
-    assertEquals(RemoteUserMapping.HOST_USER, RemoteUser.prepareRemap(new Docker(), options, args -> "", "1000", "1000"));
+    assertEquals(RemoteUserMapping.HOST_USER, RemoteUser.prepareRemap(new Docker(), options, options.image, options.containerfile, args -> "", "1000", "1000"));
     assertNull(options.containerfile, "no derived image is built");
   }
 
@@ -153,21 +156,21 @@ class RemoteUserTest {
   @DisplayName("falls back to the host user for a user name that cannot be safely remapped")
   void remapWithUnsafeUserFallsBackToHostUser() {
     final var options = options(true, "bad user; rm", "python:3");
-    assertEquals(RemoteUserMapping.HOST_USER, RemoteUser.prepareRemap(new Docker(), options, CAPTURE, "1000", "1000"));
+    assertEquals(RemoteUserMapping.HOST_USER, RemoteUser.prepareRemap(new Docker(), options, options.image, options.containerfile, CAPTURE, "1000", "1000"));
   }
 
   @Test
   @DisplayName("falls back to the host user for a numeric user, which usermod cannot take")
   void remapWithNumericUserFallsBackToHostUser() {
     final var options = options(true, "1000", "python:3");
-    assertEquals(RemoteUserMapping.HOST_USER, RemoteUser.prepareRemap(new Docker(), options, CAPTURE, "1000", "1000"));
+    assertEquals(RemoteUserMapping.HOST_USER, RemoteUser.prepareRemap(new Docker(), options, options.image, options.containerfile, CAPTURE, "1000", "1000"));
   }
 
   @Test
   @DisplayName("skips alignment when the host UID/GID cannot be determined")
   void remapWithUnknownHostIdsIsSkipped() {
     final var options = options(true, "node", "python:3");
-    assertEquals(RemoteUserMapping.NONE, RemoteUser.prepareRemap(new Docker(), options, CAPTURE, "$(id -u)", "1000"));
+    assertEquals(RemoteUserMapping.NONE, RemoteUser.prepareRemap(new Docker(), options, options.image, options.containerfile, CAPTURE, "$(id -u)", "1000"));
   }
 
   @Test
@@ -178,7 +181,7 @@ class RemoteUserTest {
     final var file = Files.createFile(directory.resolve("not-a-directory"));
     properties.set("java.io.tmpdir", file.toString());
     final var options = options(true, "node", "python:3");
-    assertEquals(RemoteUserMapping.HOST_USER, RemoteUser.prepareRemap(new Docker(), options, CAPTURE, "1000", "1000"));
+    assertEquals(RemoteUserMapping.HOST_USER, RemoteUser.prepareRemap(new Docker(), options, options.image, options.containerfile, CAPTURE, "1000", "1000"));
   }
 
   @Test
@@ -197,6 +200,75 @@ class RemoteUserTest {
     RemoteUser.resolve(new Podman(), options, args -> args.contains("{{.Id}}") ? "sha256:abc" : "");
     assertEquals(RemoteUserMapping.NONE, options.userMapping);
     assertTrue(systemErr.getText().isBlank(), systemErr.getText());
+  }
+
+  @Test
+  @EnabledOnOs({OS.LINUX, OS.MAC})
+  @DisplayName("probes the image's user with the expanded image name")
+  void inspectsExpandedImage() {
+    final var options = options(true, null, "$(echo python):3");
+    final var probes = new ArrayList<List<String>>();
+    RemoteUser.resolve(new Podman(), options, args -> {
+      probes.add(args);
+      return CAPTURE.apply(args);
+    });
+    assertEquals("python:3", probes.getFirst().getLast(), probes.toString());
+    assertEquals("vscode", options.remoteUser);
+  }
+
+  @Test
+  @EnabledOnOs({OS.LINUX, OS.MAC})
+  @DisplayName("checks the expanded image's presence before warning that it is unavailable")
+  void checksPresenceOfExpandedImage(final SystemErr systemErr) {
+    final var options = options(true, null, "$(echo alpine)");
+    RemoteUser.resolve(new Podman(), options,
+        args -> args.contains("{{.Id}}") && args.contains("alpine") ? "sha256:abc" : "");
+    assertTrue(systemErr.getText().isBlank(), systemErr.getText());
+  }
+
+  @Test
+  @EnabledOnOs({OS.LINUX, OS.MAC})
+  @DisplayName("remaps from the expanded image on rootful Docker")
+  void remapsExpandedImage() throws Exception {
+    final var options = options(true, "node", "$(echo python):3");
+    final var probes = new ArrayList<List<String>>();
+    RemoteUser.resolve(new Docker(), options, args -> {
+      probes.add(args);
+      return CAPTURE.apply(args);
+    });
+    assertEquals(RemoteUserMapping.REMAP, options.userMapping);
+    assertTrue(Files.readString(Path.of(options.containerfile)).startsWith("FROM python:3\n"),
+        options.containerfile);
+    assertTrue(probes.stream().filter(args -> args.contains("run")).allMatch(args -> args.contains("python:3")),
+        probes.toString());
+  }
+
+  @Test
+  @EnabledOnOs({OS.LINUX, OS.MAC})
+  @DisplayName("remaps from the expanded Containerfile path on rootful Docker")
+  void remapsExpandedContainerfile(@TempDir final Path directory) throws Exception {
+    final var containerfile = directory.resolve("Containerfile");
+    Files.writeString(containerfile, "FROM python:3\n");
+    final var options = options(true, "node", "ignored");
+    options.containerfile = "$(echo " + containerfile + ")";
+    RemoteUser.resolve(new Docker(), options, CAPTURE);
+    assertEquals(RemoteUserMapping.REMAP, options.userMapping);
+    assertTrue(Files.readString(Path.of(options.containerfile)).startsWith("FROM python:3\n"),
+        options.containerfile);
+  }
+
+  @Test
+  @EnabledOnOs({OS.LINUX, OS.MAC})
+  @DisplayName("pins keep-id from the expanded image")
+  void pinsKeepIdFromExpandedImage() {
+    final var options = keepId("node", "$(echo node):20");
+    final var probes = new ArrayList<List<String>>();
+    RemoteUser.pinKeepId(new Podman(), options, args -> {
+      probes.add(args);
+      return CAPTURE.apply(args);
+    }, true);
+    assertTrue(probes.getFirst().contains("node:20"), probes.toString());
+    assertEquals("1000", options.remoteUid);
   }
 
   private static ShellOptions options(final boolean enabled, final String remoteUser, final String image) {
