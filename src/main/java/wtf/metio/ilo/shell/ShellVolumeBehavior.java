@@ -66,6 +66,22 @@ public enum ShellVolumeBehavior {
     }
   };
 
+  /**
+   * Predicts, without touching the file system, which volumes {@link #handleLocalDirectories(List)}
+   * will mount. Only WARN drops a volume on a predictable condition, a missing host directory; CREATE
+   * makes the directory and ERROR stops instead of dropping. The container identity is derived from
+   * this list, so a volume that WARN dropped and whose directory appears later yields a new container
+   * with the mount rather than reuse of the one created without it.
+   *
+   * @param volumes The expanded {@code --volume} values.
+   * @return The volumes the container will be created with.
+   */
+  public List<String> mountedVolumes(final List<String> volumes) {
+    return filter(fromList(volumes))
+        .filter(volume -> this != WARN || !isBindMount(volume) || Files.exists(Paths.get(extractLocalPart(volume))))
+        .toList();
+  }
+
   public List<String> handleLocalDirectories(final List<String> volumes) {
     return filter(fromList(volumes))
         .filter(this::handleLocalDirectory)

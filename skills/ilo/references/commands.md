@@ -56,7 +56,7 @@ inside the container. For `compose`, the first positional is the service name:
 | `--override-command` / `--no-override-command`             | Inject a keepalive (default) vs. rely on the image's own long-lived process. |
 | `--update-remote-user-uid` / `--no-update-remote-user-uid` | Align the container user's UID/GID with the host user (default on).          |
 | `--remote-user <name>`                                     | Container user to run as / align.                                            |
-| `--missing-volumes CREATE\|WARN\|ERROR`                    | How to handle a missing host dir to mount (default CREATE).                  |
+| `--missing-volumes CREATE\|WARN\|ERROR`                    | How to handle a missing host dir to mount (default CREATE). WARN skips the mount; once the dir exists the next run recreates the container with it. |
 | `--debug`                                                  | Print the runtime commands before executing them.                            |
 
 ### Runtime control

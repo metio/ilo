@@ -143,4 +143,29 @@ class ShellContainerTest {
     assertNotEquals(before, after);
   }
 
+  @Test
+  @DisplayName("fingerprint changes once a volume dropped by WARN becomes mountable")
+  void shouldRecreateWhenDroppedVolumeAppears(@TempDir final Path tempDir) throws IOException {
+    final var missing = tempDir.resolve("cache");
+    final var options = options();
+    options.missingVolumes = ShellVolumeBehavior.WARN;
+    options.volumes = List.of(missing + ":/cache");
+    final var before = ShellContainer.fingerprint(options, PROJECT);
+    Files.createDirectories(missing);
+    final var after = ShellContainer.fingerprint(options, PROJECT);
+    assertNotEquals(before, after);
+  }
+
+  @Test
+  @DisplayName("fingerprint is stable when CREATE makes a missing volume directory")
+  void shouldKeepIdentityWhenCreateMakesDirectory(@TempDir final Path tempDir) throws IOException {
+    final var missing = tempDir.resolve("cache");
+    final var options = options();
+    options.missingVolumes = ShellVolumeBehavior.CREATE;
+    options.volumes = List.of(missing + ":/cache");
+    final var before = ShellContainer.fingerprint(options, PROJECT);
+    Files.createDirectories(missing);
+    assertEquals(before, ShellContainer.fingerprint(options, PROJECT));
+  }
+
 }
