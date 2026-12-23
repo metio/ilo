@@ -40,6 +40,8 @@ If the `devcontainer.json` uses `dockerComposeFile`, `ilo` delegates to [`ilo co
 
 Each command may be a string (run through the container's shell), an array (run directly), or an object of named commands. Object entries run one after another. Every lifecycle command can be turned off with its [`--execute-…-command`](#--execute-initialize-command) flag.
 
+When a creation command (`onCreateCommand`, `updateContentCommand` or `postCreateCommand`) fails, `ilo` removes the container, so the next run creates it again and re-runs the creation commands. When `postStartCommand` fails, `ilo` stops the container, even with `--keep-running`, unless another terminal is attached to it, so the next run starts it again and re-runs `postStartCommand`. A failing `postAttachCommand` ends the session the way closing the shell does. In every case `ilo` exits with the exit code of the failing command.
+
 ## Supported and unsupported
 
 `ilo` is a small wrapper around your container runtime, so it supports the parts of the specification that map onto running a container, and deliberately ignores the parts that belong to a full IDE integration.

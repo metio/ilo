@@ -28,6 +28,13 @@ import java.util.function.Supplier;
  * stopped but kept, so the next run resumes it quickly — unless that step observes a reason to leave
  * it running. The {@code fresh} flag removes any existing container first, forcing a clean-slate
  * recreate.
+ * <p>
+ * A failed step cleans up according to what it leaves undone, so the next run takes the path that
+ * re-runs it: a failed create or create-time command removes the container (the next run sees it
+ * absent and creates it again), a failed start-time command halts it (the next run sees it stopped
+ * and starts it again), and a failed attach-time command tears it down as the end of the attach
+ * would. A failed pull, build or start leaves nothing to clean up. The failing exit code is reported,
+ * whatever the cleanup returns, and an exception thrown by a step triggers the same cleanup.
  */
 public final class SessionLifecycle {
 
@@ -54,6 +61,12 @@ public final class SessionLifecycle {
   /**
    * The command lines for each step of a session. Any list may be empty, in which case that step is
    * skipped (e.g. {@code pull}/{@code build} for an image that needs neither).
+   *
+   * @param discard Run when the create step or a create-time lifecycle command fails: removes the
+   *                container, so the next run creates it again and re-runs the create-time commands.
+   * @param halt    Run when a start-time lifecycle command fails: brings the container down, so the
+   *                next run starts it again and re-runs the start-time commands. Computed lazily, like
+   *                the teardown, so it can observe whether another session is attached.
    */
   public record Steps(
       List<String> remove,
@@ -106,7 +119,8 @@ public final class SessionLifecycle {
     if (0 != prepared) {
       return prepared;
     }
-    final var attached = runLifecycle(lifecycle.onAttach(), debug, executor);
+    final var attached = guarded(() -> runLifecycle(lifecycle.onAttach(), debug, executor),
+        steps.teardown(), debug, executor);
     if (0 != attached) {
       return attached;
     }
@@ -116,7 +130,7 @@ public final class SessionLifecycle {
     // it can observe the container's current state — e.g. leaving it running while another terminal
     // still has it open, and otherwise stopping (but keeping) it so the next run resumes quickly.
     // Teardown is best-effort: its exit codes must not mask the exit code of the work the user ran.
-    steps.teardown().get().forEach(command -> executor.execute(command, debug));
+    runAll(steps.teardown().get(), debug, executor);
     return attachExitCode;
   }
 
@@ -134,16 +148,46 @@ public final class SessionLifecycle {
       return firstNonZero(
           () -> executor.execute(steps.pull(), debug),
           () -> executor.execute(steps.build(), debug),
-          () -> executor.execute(steps.create(), debug),
-          () -> runLifecycle(lifecycle.onCreate(), debug, executor),
-          () -> runLifecycle(lifecycle.onStart(), debug, executor));
+          () -> guarded(() -> executor.execute(steps.create(), debug), steps::discard, debug, executor),
+          () -> guarded(() -> runLifecycle(lifecycle.onCreate(), debug, executor), steps::discard, debug, executor),
+          () -> guarded(() -> runLifecycle(lifecycle.onStart(), debug, executor), steps.halt(), debug, executor));
     }
     if (ContainerState.STOPPED == state) {
       return firstNonZero(
           () -> executor.execute(steps.start(), debug),
-          () -> runLifecycle(lifecycle.onStart(), debug, executor));
+          () -> guarded(() -> runLifecycle(lifecycle.onStart(), debug, executor), steps.halt(), debug, executor));
     }
     return 0;
+  }
+
+  // Runs a step and, when it fails or throws, runs the cleanup best-effort before reporting the step's
+  // own result: cleanup exit codes are ignored, and a cleanup failure while the step threw is attached
+  // to the step's exception as suppressed instead of replacing it.
+  private static int guarded(
+      final IntSupplier step,
+      final Supplier<List<List<String>>> cleanup,
+      final boolean debug,
+      final Executor executor) {
+    final int exitCode;
+    try {
+      exitCode = step.getAsInt();
+    } catch (final RuntimeException failure) {
+      try {
+        runAll(cleanup.get(), debug, executor);
+      } catch (final RuntimeException cleanupFailure) {
+        failure.addSuppressed(cleanupFailure);
+      }
+      throw failure;
+    }
+    if (0 != exitCode) {
+      runAll(cleanup.get(), debug, executor);
+    }
+    return exitCode;
+  }
+
+  // Runs every command line, ignoring their exit codes.
+  private static void runAll(final List<List<String>> commands, final boolean debug, final Executor executor) {
+    commands.forEach(command -> executor.execute(command, debug));
   }
 
   // Evaluates each step in order until one yields a non-zero exit code, which it returns; otherwise
