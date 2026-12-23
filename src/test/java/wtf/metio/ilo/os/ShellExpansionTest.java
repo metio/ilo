@@ -164,8 +164,25 @@ class ShellExpansionTest {
     }
 
     @ParameterizedTest
+    @DisplayName("expands a bare parameter whose name starts with an underscore")
+    @ValueSource(strings = {"$_a", "$_Z9", "$__", "$_JAVA_OPTIONS"})
+    void nameWithLeadingUnderscore(final String reference) {
+      final var shell = StubShell.marking();
+      assertEquals("[p:" + reference + "]:tail", shell.expand(reference + ":tail"));
+      assertIterableEquals(List.of(reference), shell.parameters);
+    }
+
+    @Test
+    @DisplayName("expands a braced parameter whose name starts with an underscore")
+    void bracedWithLeadingUnderscore() {
+      final var shell = StubShell.marking();
+      assertEquals("[p:$_a]b", shell.expand("${_a}b"));
+      assertIterableEquals(List.of("$_a"), shell.parameters);
+    }
+
+    @ParameterizedTest
     @DisplayName("leaves a dollar or brace expression that is not a valid reference literal")
-    @ValueSource(strings = {"$5 and $", "${HOME", "${}", "${1bad}", "${a-b}"})
+    @ValueSource(strings = {"$5 and $", "${HOME", "${}", "${1bad}", "${a-b}", "$_", "a$_", "$_-x", "$_/x", "${_}"})
     void leavesParameterExpressionLiteral(final String input) {
       final var shell = StubShell.marking();
       assertEquals(input, shell.expand(input));
