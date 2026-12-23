@@ -103,6 +103,35 @@ class ComposeCommandTest extends TestMethodSources {
 
   @ParameterizedTest
   @MethodSource("dockerComposeLikeRuntimes")
+  @DisplayName("skips the --fresh recreate while another session is attached and attaches instead")
+  void freshSkippedWhileAnotherSessionAttached(final String runtime, final SystemErr systemErr) {
+    final var tool = useRuntime(runtime);
+    options.fresh = true;
+    executor.processesOutput("project-dev-1\nUID PID PPID CMD\nroot 1 0 sh\nroot 2 1 sleep\nroot 42 0 bash\n");
+    compose.call();
+    assertAll(
+        () -> assertIterableEquals(List.of(
+            call(tool, "--file", YML, "--file", OVERRIDE, "up", "--detach", "dev"),
+            call(tool, "--file", YML, "exec", "-T", "dev", "/bin/sh")), executor.executed()),
+        () -> assertTrue(systemErr.getText().contains("--fresh"), systemErr.getText()),
+        () -> assertTrue(systemErr.getText().contains("another session"), systemErr.getText()));
+  }
+
+  @ParameterizedTest
+  @MethodSource("dockerComposeLikeRuntimes")
+  @DisplayName("recreates on --fresh without the keepalive override, which cannot tell sessions apart")
+  void freshRecreatesWithoutOverrideEvenWithSessionOutput(final String runtime) {
+    final var tool = useRuntime(runtime);
+    options.fresh = true;
+    options.overrideCommand = false;
+    executor.processesOutput("project-dev-1\nUID PID PPID CMD\nroot 1 0 sh\nroot 2 1 sleep\nroot 42 0 bash\n");
+    compose.call();
+    assertEquals(call(tool, "--file", YML, "down"), executor.executed().getFirst(),
+        executor.executed().toString());
+  }
+
+  @ParameterizedTest
+  @MethodSource("dockerComposeLikeRuntimes")
   @DisplayName("execs a custom command instead of the shell")
   void customArguments(final String runtime) {
     final var tool = useRuntime(runtime);

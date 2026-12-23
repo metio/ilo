@@ -40,6 +40,8 @@ By default, `--build` is not enabled.
 
 The `--fresh` option discards the reused services and starts from a clean slate. `ilo` tears the services down (the equivalent of `compose down`) before bringing them back up, so the containers are recreated instead of restarted.
 
+While another terminal is attached to the service, `ilo` skips the recreate, prints a warning and attaches to the running service instead, so the other session is not torn down. Close the other sessions and rerun with `--fresh` to recreate the services.
+
 ```console
 # recreate the services from scratch
 $ ilo compose --fresh

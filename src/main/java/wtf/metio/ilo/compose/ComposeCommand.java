@@ -84,6 +84,16 @@ public final class ComposeCommand implements Callable<Integer> {
     }
     final var managedSession = managed;
     final var overrideFile = override;
+    // Recreating runs a project-wide 'down', which would tear the service out from under another
+    // terminal attached to it. When that is the case, skip the recreate and attach to the running
+    // service instead. Without the keepalive override there is nothing to ref-count, so --fresh is
+    // honoured unconditionally.
+    final var deferredForReuse = options.fresh && managedSession && otherSessionsAttached(tool);
+    if (deferredForReuse) {
+      System.err.println("ilo: another session is attached to this service, so --fresh is skipped and "
+          + "ilo attaches to the running one; close the other sessions and rerun to recreate it.");
+    }
+    final var fresh = options.fresh && !deferredForReuse;
     final var steps = new SessionLifecycle.Steps(
         tool.removeArguments(options, COMPOSE_PROJECT),
         tool.pullArguments(options),
@@ -100,7 +110,7 @@ public final class ComposeCommand implements Callable<Integer> {
     // 'up --detach' is idempotent, so a compose session always takes the create path regardless of any
     // observed state.
     return SessionLifecycle.run(steps, SessionLifecycle.Lifecycle.none(),
-        options.fresh, options.debug, executor.sessionExecutor(), ContainerState.ABSENT);
+        fresh, options.debug, executor.sessionExecutor(), ContainerState.ABSENT);
   }
 
   // The cause's message is the most specific, falling back to the exception's own and then its type, so
