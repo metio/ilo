@@ -100,7 +100,7 @@ abstract class ShellExpansion extends ParameterExpansion {
 
   // Whether a bare '$NAME' parameter reference begins at 'index'.
   private static boolean introducesName(final String value, final int index) {
-    return '$' == value.charAt(index) && index + 1 < value.length() && isNameStart(value.charAt(index + 1));
+    return '$' == value.charAt(index) && isParameterName(value, index + 1, nameEnd(value, index + 1));
   }
 
   // Appends a command substitution whose body runs from 'bodyStart' to the 'close' delimiter and returns
@@ -136,10 +136,7 @@ abstract class ShellExpansion extends ParameterExpansion {
 
   // Appends a bare '$NAME' parameter, consuming the longest run of name characters after the '$'.
   private int appendParameter(final String value, final int index, final StringBuilder result) {
-    var end = index + 1;
-    while (end < value.length() && isNameChar(value.charAt(end))) {
-      end++;
-    }
+    final var end = nameEnd(value, index + 1);
     result.append(parameterValue(value.substring(index, end)));
     return end;
   }
@@ -162,10 +159,15 @@ abstract class ShellExpansion extends ParameterExpansion {
     return -1;
   }
 
-  // A parameter name is a letter followed by letters, digits or underscores, matching the references a
-  // shell expands as '$NAME'/'${NAME}'.
+  // A parameter name is a letter or underscore followed by letters, digits or underscores, matching the
+  // references a shell expands as '$NAME'/'${NAME}'. The lone name '_' is excluded: shells hold the
+  // last argument of the previous command or their own path in it, which is nothing to carry into a
+  // container, so '$_' and '${_}' stay literal.
   private static boolean isParameterName(final String value, final int start, final int end) {
     if (start >= end || !isNameStart(value.charAt(start))) {
+      return false;
+    }
+    if (end - start == 1 && '_' == value.charAt(start)) {
       return false;
     }
     for (var index = start + 1; index < end; index++) {
@@ -177,11 +179,20 @@ abstract class ShellExpansion extends ParameterExpansion {
   }
 
   private static boolean isNameStart(final char character) {
-    return (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z');
+    return (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') || '_' == character;
   }
 
   private static boolean isNameChar(final char character) {
-    return isNameStart(character) || (character >= '0' && character <= '9') || '_' == character;
+    return isNameStart(character) || (character >= '0' && character <= '9');
+  }
+
+  // The index just past the run of name characters that starts at 'from'.
+  private static int nameEnd(final String value, final int from) {
+    var end = from;
+    while (end < value.length() && isNameChar(value.charAt(end))) {
+      end++;
+    }
+    return end;
   }
 
 }
