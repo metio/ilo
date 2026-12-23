@@ -99,7 +99,9 @@ public final class ShellCommand implements Callable<Integer> {
         creating ? tool.createArguments(options, containerName) : List.of(),
         tool.startArguments(options, containerName),
         tool.attachArguments(options, containerName),
-        () -> teardown(tool, containerName));
+        () -> teardown(tool, containerName),
+        List.of(),
+        List::of);
     return SessionLifecycle.run(steps, lifecycle.apply(tool, containerName),
         fresh, options.debug, executor.sessionExecutor(), state);
   }

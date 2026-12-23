@@ -62,7 +62,9 @@ public final class SessionLifecycle {
       List<String> create,
       List<String> start,
       List<String> attach,
-      Supplier<List<List<String>>> teardown) {
+      Supplier<List<List<String>>> teardown,
+      List<List<String>> discard,
+      Supplier<List<List<String>>> halt) {
   }
 
   /**
