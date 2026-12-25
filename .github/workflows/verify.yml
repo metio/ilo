@@ -22,12 +22,13 @@ jobs:
       matrix:
         os:
           - ubuntu-latest
-          - macos-latest
           - windows-latest
-    steps:
+    steps: &build-steps
       - id: checkout
         name: Clone Git Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - id: graal
         name: Set up GraalVM
         uses: graalvm/setup-graalvm@f70bc8032f90a104502824a54bcb94b6f01715bc # v1
@@ -64,6 +65,8 @@ jobs:
       - id: checkout
         name: Clone Git Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - id: graal
         name: Set up GraalVM
         uses: graalvm/setup-graalvm@f70bc8032f90a104502824a54bcb94b6f01715bc # v1
@@ -93,6 +96,8 @@ jobs:
       - id: checkout
         name: Clone Git Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - id: graal
         name: Set up GraalVM
         uses: graalvm/setup-graalvm@f70bc8032f90a104502824a54bcb94b6f01715bc # v1
@@ -130,3 +135,12 @@ jobs:
         run: |
           bad=$(echo "$NEEDS" | jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | "\(.key)=\(.value.result)"')
           [ -z "$bad" ] || { echo "::error::$bad"; exit 1; }
+  # Verify leaves this job out of its needs: GitHub cancels a macOS job it cannot place on a hosted
+  # runner, and that must not block a merge. A macOS failure shows on the pull request without
+  # stopping the merge, so read this job's result before merging. release.yml builds on macOS too,
+  # so a break only macOS shows still stops the release.
+  build-macos:
+    name: Build on macos-latest
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps: *build-steps

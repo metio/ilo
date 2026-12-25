@@ -46,6 +46,14 @@ what actually guards test quality. PIT mutation testing (65% threshold, currentl
 ~87%) runs in a dedicated CI job (`mutation` in `verify.yml`), not in `mvn verify`;
 run it locally with `mvn test-compile org.pitest:pitest-maven:mutationCoverage`.
 
+A merge requires the check `Verify` of `verify.yml`, which needs the Linux and
+Windows builds, the mutation tests and the integration tests. The job
+`build-macos` runs the same steps on every pull request and merge group: it takes
+them from `build` through the YAML anchor `build-steps`, so a step added to `build`
+runs on macOS too. `Verify` does not need it, because GitHub cancels macOS jobs it
+cannot place on a runner. Read its result before merging a change that could break
+macOS. The release still builds on macOS.
+
 Do **not** add a `.ilo.rc` / `.ilo/ilo.rc` to this repo: `ilo` auto-loads those
 as argument files on *every* invocation in this directory, which would inject
 unwanted args into every ilo run here.
