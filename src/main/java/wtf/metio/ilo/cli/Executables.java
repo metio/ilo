@@ -105,7 +105,7 @@ public final class Executables {
 
   // visible for testing
   static boolean canExecute(final Path binary) {
-    return Files.exists(binary) && Files.isExecutable(binary);
+    return Files.isRegularFile(binary) && Files.isExecutable(binary);
   }
 
   public static int runAndWaitForExit(final List<String> arguments, final boolean debug) {

@@ -16,11 +16,13 @@ import uk.org.webcompere.systemstubs.properties.SystemProperties;
 import uk.org.webcompere.systemstubs.stream.SystemErr;
 import uk.org.webcompere.systemstubs.stream.SystemOut;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -275,6 +277,42 @@ class ExecutablesTest {
     properties.set("os.name", "Windows 10");
 
     assertTrue(Executables.of("faketool").isPresent());
+  }
+
+  @Test
+  @DisplayName("does not treat a directory as an executable")
+  void shouldNotBeAbleToExecuteDirectory(@TempDir final Path directory) throws IOException {
+    final var tool = Files.createDirectory(directory.resolve("faketool"));
+
+    assertFalse(Executables.canExecute(tool));
+  }
+
+  @Test
+  @EnabledOnOs({OS.LINUX, OS.MAC})
+  @DisplayName("does not treat a regular file without its execute bit as an executable")
+  void shouldNotBeAbleToExecuteNonExecutableFile(@TempDir final Path directory) throws IOException {
+    final var tool = Files.createFile(directory.resolve("faketool"));
+    assertTrue(tool.toFile().setExecutable(false, false));
+
+    assertFalse(Executables.canExecute(tool));
+  }
+
+  @Test
+  @EnabledOnOs({OS.LINUX, OS.MAC})
+  @DisplayName("skips a directory named like the tool and resolves the executable in a later PATH entry")
+  void skipsDirectoryNamedLikeTool(
+      @TempDir final Path directory,
+      final EnvironmentVariables environment,
+      final SystemProperties properties) throws IOException {
+    final var first = Files.createDirectory(directory.resolve("first"));
+    final var second = Files.createDirectory(directory.resolve("second"));
+    Files.createDirectory(first.resolve("faketool"));
+    final var executable = Files.createFile(second.resolve("faketool"));
+    assertTrue(executable.toFile().setExecutable(true));
+    environment.set("PATH", first + File.pathSeparator + second);
+    properties.set("os.name", "Linux");
+
+    assertEquals(Optional.of(executable), Executables.of("faketool"));
   }
 
   @Test
