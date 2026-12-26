@@ -13,6 +13,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import uk.org.webcompere.systemstubs.jupiter.SystemStubsExtension;
 import uk.org.webcompere.systemstubs.stream.SystemErr;
 import wtf.metio.ilo.cli.ContainerState;
+import wtf.metio.ilo.cli.SessionLifecycle;
 import wtf.metio.ilo.test.TestMethodSources;
 
 import java.util.List;
@@ -328,6 +329,106 @@ class ShellCommandTest extends TestMethodSources {
     assertTrue(executor.executed().stream().anyMatch(command -> command.contains("ilo-other-111111111111")));
     assertTrue(executor.executed().stream()
         .noneMatch(command -> "rm".equals(command.get(1)) && command.contains(keep)));
+  }
+
+  // Injects one failing-capable lifecycle command per phase; each runs as '<runtime> exec <name> <phase>'.
+  private void withLifecycle() {
+    shell.lifecycle((tool, name) -> new SessionLifecycle.Lifecycle(
+        List.of(List.of(List.of(tool.name(), "exec", name, "onCreate"))),
+        List.of(List.of(List.of(tool.name(), "exec", name, "onStart"))),
+        List.of(List.of(List.of(tool.name(), "exec", name, "onAttach")))));
+  }
+
+  @ParameterizedTest
+  @MethodSource("dockerLikeRuntimes")
+  @DisplayName("removes a container whose create-time lifecycle command failed on a plain first run")
+  void discardsOnCreateFailure(final String runtime) {
+    useRuntime(runtime);
+    withLifecycle();
+    executor.probeState(ContainerState.ABSENT);
+    // pull (empty), build (empty), run, onCreate
+    executor.exitCodes(0, 0, 0, 5);
+    assertEquals(5, shell.call());
+    assertIterableEquals(List.of("run", "exec", "rm"), operations());
+  }
+
+  @ParameterizedTest
+  @MethodSource("dockerLikeRuntimes")
+  @DisplayName("removes a container whose create-time lifecycle command failed even with --keep-running")
+  void discardsOnCreateFailureWhenKeepRunning(final String runtime) {
+    useRuntime(runtime);
+    withLifecycle();
+    options.keepRunningOnExit = true;
+    executor.probeState(ContainerState.ABSENT);
+    executor.exitCodes(0, 0, 0, 5);
+    assertEquals(5, shell.call());
+    assertIterableEquals(List.of("run", "exec", "rm"), operations());
+  }
+
+  @ParameterizedTest
+  @MethodSource("dockerLikeRuntimes")
+  @DisplayName("removes the container and its image when a create-time command failed with --remove-image")
+  void discardsOnCreateFailureWithImage(final String runtime) {
+    useRuntime(runtime);
+    withLifecycle();
+    options.removeImage = true;
+    executor.probeState(ContainerState.ABSENT);
+    executor.exitCodes(0, 0, 0, 5);
+    assertEquals(5, shell.call());
+    assertIterableEquals(List.of("run", "exec", "rm", "rmi"), operations());
+  }
+
+  @ParameterizedTest
+  @MethodSource("dockerLikeRuntimes")
+  @DisplayName("stops a container whose start-time lifecycle command failed even with --keep-running")
+  void haltsOnStartFailureWhenKeepRunning(final String runtime) {
+    useRuntime(runtime);
+    withLifecycle();
+    options.keepRunningOnExit = true;
+    executor.probeState(ContainerState.ABSENT);
+    // pull (empty), build (empty), run, onCreate, onStart
+    executor.exitCodes(0, 0, 0, 0, 6);
+    assertEquals(6, shell.call());
+    assertIterableEquals(List.of("run", "exec", "exec", "stop"), operations());
+  }
+
+  @ParameterizedTest
+  @MethodSource("dockerLikeRuntimes")
+  @DisplayName("leaves the container running when a start-time command failed while another session is attached")
+  void haltSkippedWhileAnotherSessionAttached(final String runtime) {
+    useRuntime(runtime);
+    withLifecycle();
+    executor.processesOutput("PID PPID COMMAND\n1 0 sh\n2 1 sleep\n42 0 bash\n");
+    executor.probeState(ContainerState.STOPPED);
+    // start, onStart
+    executor.exitCodes(0, 6);
+    assertEquals(6, shell.call());
+    assertIterableEquals(List.of("start", "exec"), operations());
+  }
+
+  @ParameterizedTest
+  @MethodSource("dockerLikeRuntimes")
+  @DisplayName("tears the container down when an attach-time lifecycle command failed")
+  void tearsDownOnAttachFailure(final String runtime) {
+    useRuntime(runtime);
+    withLifecycle();
+    executor.probeState(ContainerState.RUNNING);
+    executor.exitCodes(4);
+    assertEquals(4, shell.call());
+    assertIterableEquals(List.of("exec", "stop"), operations());
+  }
+
+  @ParameterizedTest
+  @MethodSource("dockerLikeRuntimes")
+  @DisplayName("keeps the container running when an attach-time command failed with --keep-running")
+  void keepsRunningOnAttachFailure(final String runtime) {
+    useRuntime(runtime);
+    withLifecycle();
+    options.keepRunningOnExit = true;
+    executor.probeState(ContainerState.RUNNING);
+    executor.exitCodes(4);
+    assertEquals(4, shell.call());
+    assertIterableEquals(List.of("exec"), operations());
   }
 
   private void useRuntime(final String runtime) {

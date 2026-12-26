@@ -96,7 +96,11 @@ public final class ComposeCommand implements Callable<Integer> {
         // to ref-count, so the services are stopped on exit. '--keep-running' leaves them up regardless.
         () -> options.keepRunningOnExit || (managedSession && otherSessionsAttached(tool))
             ? List.of()
-            : List.of(tool.stopArguments(options, COMPOSE_PROJECT)));
+            : List.of(tool.stopArguments(options, COMPOSE_PROJECT)),
+        // Compose has no create- or start-time lifecycle commands, and its remove is 'compose down'
+        // with the user's cleanup options, which must not run on a failed 'up'.
+        List.of(),
+        List::of);
     // 'up --detach' is idempotent, so a compose session always takes the create path regardless of any
     // observed state.
     return SessionLifecycle.run(steps, SessionLifecycle.Lifecycle.none(),

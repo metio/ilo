@@ -99,7 +99,11 @@ public final class ShellCommand implements Callable<Integer> {
         creating ? tool.createArguments(options, containerName) : List.of(),
         tool.startArguments(options, containerName),
         tool.attachArguments(options, containerName),
-        () -> teardown(tool, containerName));
+        () -> teardown(tool, containerName, true),
+        // A failed create or create-time command leaves a container that never finished its setup; it
+        // is removed whatever the state and flags, so the next run creates it again.
+        List.of(tool.removeArguments(options, containerName), tool.cleanupArguments(options)),
+        () -> teardown(tool, containerName, false));
     return SessionLifecycle.run(steps, lifecycle.apply(tool, containerName),
         fresh, options.debug, executor.sessionExecutor(), state);
   }
@@ -128,7 +132,10 @@ public final class ShellCommand implements Callable<Integer> {
   // terminal has the container open the environment is left running; once this is the last session
   // out, the container is stopped but kept for reuse, or — with '--remove-image' — removed along with
   // its image to restore clean-slate-every-run.
-  private List<List<String>> teardown(final ShellCLI tool, final String containerName) {
+  // A failed start-time setup ignores '--keep-running': a running container would be attached to on
+  // the next run without its start-time commands ever having succeeded.
+  private List<List<String>> teardown(
+      final ShellCLI tool, final String containerName, final boolean honourKeepRunning) {
     if (otherSessionsAttached(tool, containerName)) {
       if (options.removeImage) {
         System.err.println("ilo: another session is still attached, so --remove-image is skipped; "
@@ -141,7 +148,7 @@ public final class ShellCommand implements Callable<Integer> {
     }
     // Leaving the container running keeps its background processes alive and makes the next attach
     // instant; an explicit '--remove-image' still wins over it.
-    if (options.keepRunningOnExit) {
+    if (honourKeepRunning && options.keepRunningOnExit) {
       return List.of();
     }
     return List.of(tool.stopArguments(options, containerName));
