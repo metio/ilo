@@ -103,7 +103,8 @@ public final class ShellCommand implements Callable<Integer> {
         // A failed create or create-time command leaves a container that never finished its setup; it
         // is removed whatever the state and flags, so the next run creates it again.
         List.of(tool.removeArguments(options, containerName), tool.cleanupArguments(options)),
-        () -> teardown(tool, containerName, false));
+        () -> teardown(tool, containerName, false),
+        List::of);
     return SessionLifecycle.run(steps, lifecycle.apply(tool, containerName),
         fresh, options.debug, executor.sessionExecutor(), state);
   }

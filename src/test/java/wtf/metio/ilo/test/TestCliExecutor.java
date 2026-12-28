@@ -22,6 +22,7 @@ public abstract class TestCliExecutor<RUNTIME extends Runtime<CLI>, CLI extends 
   private String captureOutput = "";
   private String processesOutput = "";
   private String inspectOutput = "";
+  private String createdOutput = "";
 
   @Override
   public final int execute(final List<String> arguments, final boolean debug) {
@@ -38,9 +39,10 @@ public abstract class TestCliExecutor<RUNTIME extends Runtime<CLI>, CLI extends 
 
   @Override
   public final String capture(final List<String> arguments) {
-    // The session captures four kinds of listing: a 'top' command lists processes, an 'inspect' reports
-    // the main process PID, a state probe (a name-filtered listing) reports the container's state, and
-    // the stale sweep (a label-filtered listing) lists container names.
+    // The session captures five kinds of listing: a 'top' command lists processes, an 'inspect' reports
+    // the main process PID, a state probe (a name-filtered listing) reports the container's state,
+    // the query for this run's own containers (filtered by the session label) lists container IDs, and
+    // the stale sweep (filtered by the project label) lists container names.
     if (arguments.contains("top")) {
       return processesOutput;
     }
@@ -49,6 +51,9 @@ public abstract class TestCliExecutor<RUNTIME extends Runtime<CLI>, CLI extends 
     }
     if (arguments.stream().anyMatch(argument -> argument.startsWith("name="))) {
       return probeStateWord();
+    }
+    if (arguments.stream().anyMatch(argument -> argument.startsWith("label=ilo.session="))) {
+      return createdOutput;
     }
     return captureOutput;
   }
@@ -83,6 +88,11 @@ public abstract class TestCliExecutor<RUNTIME extends Runtime<CLI>, CLI extends 
   /** Controls the {@code inspect} output the next main-PID lookup returns. */
   public final void inspectOutput(final String output) {
     inspectOutput = output;
+  }
+
+  /** Controls the IDs of the containers this run is reported to have created. */
+  public final void createdOutput(final String output) {
+    createdOutput = output;
   }
 
   /** Every command line passed to {@link #execute}, including the empty (skipped) ones, in order. */

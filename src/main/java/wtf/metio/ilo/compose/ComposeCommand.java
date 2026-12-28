@@ -100,6 +100,7 @@ public final class ComposeCommand implements Callable<Integer> {
         // Compose has no create- or start-time lifecycle commands, and its remove is 'compose down'
         // with the user's cleanup options, which must not run on a failed 'up'.
         List.of(),
+        List::of,
         List::of);
     // 'up --detach' is idempotent, so a compose session always takes the create path regardless of any
     // observed state.

@@ -151,12 +151,13 @@ class ComposeCommandTest extends TestMethodSources {
   @MethodSource("dockerComposeLikeRuntimes")
   @DisplayName("neither brings down nor stops the services when 'up' fails")
   void noCleanupOnUpFailure(final String runtime) {
-    useRuntime(runtime);
+    final var tool = useRuntime(runtime);
+    options.runtimeCleanupOptions = List.of("--volumes");
     // pull (empty), build (empty), up
     executor.exitCodes(0, 0, 3);
     assertEquals(3, compose.call());
-    assertTrue(executor.executed().stream().noneMatch(arguments ->
-        arguments.contains("down") || arguments.contains("stop")), executor.executed().toString());
+    assertIterableEquals(List.of(
+        call(tool, "--file", YML, "--file", OVERRIDE, "up", "--detach", "dev")), executor.executed());
   }
 
   @ParameterizedTest

@@ -8,6 +8,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import uk.org.webcompere.systemstubs.jupiter.SystemStubsExtension;
+import uk.org.webcompere.systemstubs.stream.SystemErr;
 import uk.org.webcompere.systemstubs.stream.SystemOut;
 import wtf.metio.ilo.errors.RuntimeIOException;
 
@@ -37,7 +38,8 @@ class SessionLifecycleTest {
       List.of("attach"),
       () -> List.of(List.of("stop")),
       List.of(List.of("discard")),
-      () -> List.of(List.of("halt")));
+      () -> List.of(List.of("halt")),
+      () -> List.of(List.of("undoCreate")));
 
   // Records the first token of every non-empty command line and returns configurable exit codes.
   private static class RecordingExecutor implements SessionLifecycle.Executor {
@@ -279,7 +281,8 @@ class SessionLifecycleTest {
         List.of("create"), List.of("start"), List.of("attach"),
         () -> List.of(List.of("stop"), List.of("rmi")),
         List.of(List.of("discard")),
-        () -> List.of(List.of("halt")));
+        () -> List.of(List.of("halt")),
+      () -> List.of(List.of("undoCreate")));
     final var exitCode = SessionLifecycle.run(steps, SessionLifecycle.Lifecycle.none(),
         false, false, executor, ContainerState.RUNNING);
     assertEquals(0, exitCode);
@@ -302,13 +305,13 @@ class SessionLifecycleTest {
   }
 
   @Test
-  @DisplayName("removes the container when its creation fails")
-  void shouldDiscardOnCreateFailure() {
+  @DisplayName("undoes a failed creation without discarding the container by name")
+  void shouldUndoCreateOnCreateFailure() {
     final var executor = new RecordingExecutor();
     executor.failures.put("create", 125);
     final var exitCode = SessionLifecycle.run(STEPS, FULL, false, false, executor, ContainerState.ABSENT);
     assertEquals(125, exitCode);
-    assertIterableEquals(List.of("pull", "build", "create", "discard"), executor.executed);
+    assertIterableEquals(List.of("pull", "build", "create", "undoCreate"), executor.executed);
   }
 
   @Test
@@ -358,6 +361,20 @@ class SessionLifecycleTest {
     executor.failures.put("discard", 1);
     final var exitCode = SessionLifecycle.run(STEPS, FULL, false, false, executor, ContainerState.ABSENT);
     assertEquals(5, exitCode);
+  }
+
+  @Test
+  @DisplayName("reports the failing command's exit code when the cleanup throws")
+  void shouldKeepExitCodeWhenDiscardThrows(final SystemErr systemErr) {
+    final SessionLifecycle.Executor executor = (arguments, _) -> {
+      if (arguments.contains("discard")) {
+        throw new RuntimeIOException(new IOException("cleanup"));
+      }
+      return arguments.contains("onCreate") ? 5 : 0;
+    };
+    assertEquals(5, SessionLifecycle.run(STEPS, FULL, false, false, executor, ContainerState.ABSENT));
+    assertTrue(systemErr.getText().startsWith("ilo: "), systemErr.getText());
+    assertTrue(systemErr.getText().contains("I/O error occurred."), systemErr.getText());
   }
 
   @Test

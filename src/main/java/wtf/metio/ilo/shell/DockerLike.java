@@ -124,6 +124,15 @@ abstract class DockerLike implements ShellCLI {
         of(FORMAT, "{{.Names}}"));
   }
 
+  @Override
+  public final List<String> createdContainersArguments(final ShellOptions options) {
+    final var expand = OSSupport.expander();
+    return flatten(
+        of(name()),
+        fromList(expand.expand(options.runtimeOptions)),
+        of("ps", "--all", FILTER, "label=ilo.session=" + options.sessionId(), FORMAT, "{{.ID}}"));
+  }
+
   // The non-running states swept on reuse. 'dead' (a container whose removal failed) is a Docker-only
   // state; podman and nerdctl reject it as an unknown status filter and fail the whole 'ps', so it is
   // contributed by Docker alone rather than listed here.

@@ -20,6 +20,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertIterableEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("ShellCommand")
@@ -331,7 +332,7 @@ class ShellCommandTest extends TestMethodSources {
         .noneMatch(command -> "rm".equals(command.get(1)) && command.contains(keep)));
   }
 
-  // Injects one failing-capable lifecycle command per phase; each runs as '<runtime> exec <name> <phase>'.
+  // Injects one lifecycle command per phase; each runs as '<runtime> exec <name> <phase>'.
   private void withLifecycle() {
     shell.lifecycle((tool, name) -> new SessionLifecycle.Lifecycle(
         List.of(List.of(List.of(tool.name(), "exec", name, "onCreate"))),
@@ -394,16 +395,73 @@ class ShellCommandTest extends TestMethodSources {
 
   @ParameterizedTest
   @MethodSource("dockerLikeRuntimes")
-  @DisplayName("leaves the container running when a start-time command failed while another session is attached")
-  void haltSkippedWhileAnotherSessionAttached(final String runtime) {
+  @DisplayName("stops the container when a start-time command failed, unless another session is attached")
+  void haltsOnStartFailureUnlessAnotherSessionAttached(final String runtime) {
     useRuntime(runtime);
     withLifecycle();
-    executor.processesOutput("PID PPID COMMAND\n1 0 sh\n2 1 sleep\n42 0 bash\n");
     executor.probeState(ContainerState.STOPPED);
-    // start, onStart
-    executor.exitCodes(0, 6);
+    // start, onStart, stop — then start, onStart of the second call
+    executor.exitCodes(0, 6, 0, 0, 6);
+    executor.processesOutput("PID PPID COMMAND\n1 0 sh\n2 1 sleep\n");
     assertEquals(6, shell.call());
-    assertIterableEquals(List.of("start", "exec"), operations());
+    executor.processesOutput("PID PPID COMMAND\n1 0 sh\n2 1 sleep\n42 0 bash\n");
+    assertEquals(6, shell.call());
+    assertIterableEquals(List.of("start", "exec", "stop", "start", "exec"), operations());
+  }
+
+  @ParameterizedTest
+  @MethodSource("dockerLikeRuntimes")
+  @DisplayName("keeps another terminal's container and the image when the create fails on a name conflict")
+  void keepsForeignContainerOnNameConflict(final String runtime) {
+    useRuntime(runtime);
+    executor.probeState(ContainerState.ABSENT);
+    executor.processesOutput("PID PPID COMMAND\n1 0 sh\n2 1 sleep\n42 0 bash\n");
+    // pull (empty), build (empty), run — for each of the two calls
+    executor.exitCodes(0, 0, 125, 0, 0, 125);
+    assertEquals(125, shell.call());
+    assertIterableEquals(List.of("run"), operations());
+    options.removeImage = true;
+    assertEquals(125, shell.call());
+    assertIterableEquals(List.of("run", "run"), operations());
+  }
+
+  @ParameterizedTest
+  @MethodSource("dockerLikeRuntimes")
+  @DisplayName("removes the container a failed create left behind by its ID")
+  void removesOwnContainerOnCreateFailure(final String runtime) {
+    useRuntime(runtime);
+    executor.probeState(ContainerState.ABSENT);
+    executor.createdOutput("abc123\n");
+    executor.exitCodes(0, 0, 125);
+    assertEquals(125, shell.call());
+    assertIterableEquals(List.of("run", "rm"), operations());
+    assertEquals("abc123", executor.executed().getLast().getLast());
+  }
+
+  @ParameterizedTest
+  @MethodSource("dockerLikeRuntimes")
+  @DisplayName("removes the image too when a failed create left a container behind with --remove-image")
+  void removesOwnContainerAndImageOnCreateFailure(final String runtime) {
+    useRuntime(runtime);
+    options.removeImage = true;
+    executor.probeState(ContainerState.ABSENT);
+    executor.createdOutput("abc123\n");
+    executor.exitCodes(0, 0, 125);
+    assertEquals(125, shell.call());
+    assertIterableEquals(List.of("run", "rm", "rmi"), operations());
+  }
+
+  @ParameterizedTest
+  @MethodSource("dockerLikeRuntimes")
+  @DisplayName("labels the created container with an ID that differs on every call")
+  void labelsContainerPerInvocation(final String runtime) {
+    useRuntime(runtime);
+    executor.probeState(ContainerState.ABSENT);
+    shell.call();
+    final var first = options.sessionId();
+    assertTrue(executor.executed().getFirst().contains("ilo.session=" + first), executor.executed().toString());
+    shell.call();
+    assertNotEquals(first, options.sessionId());
   }
 
   @ParameterizedTest
