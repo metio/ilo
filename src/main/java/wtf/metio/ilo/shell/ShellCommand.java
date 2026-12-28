@@ -12,8 +12,10 @@ import wtf.metio.ilo.model.CliExecutor;
 import wtf.metio.ilo.version.VersionProvider;
 
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.function.BiFunction;
+import java.util.stream.Stream;
 
 @CommandLine.Command(
     name = "shell",
@@ -87,6 +89,7 @@ public final class ShellCommand implements Callable<Integer> {
     // image. That probe only matters when the container is created — a reused one already has them baked
     // in — so it is deferred to here rather than run on every invocation.
     RemoteUser.pinKeepId(tool, options, executor::capture, creating);
+    options.sessionId(UUID.randomUUID().toString());
     final var steps = new SessionLifecycle.Steps(
         // When starting fresh, only remove a container that actually exists — running 'rm' against an
         // absent one would print a spurious "no such container" error on every clean-slate first run.
@@ -100,11 +103,11 @@ public final class ShellCommand implements Callable<Integer> {
         tool.startArguments(options, containerName),
         tool.attachArguments(options, containerName),
         () -> teardown(tool, containerName, true),
-        // A failed create or create-time command leaves a container that never finished its setup; it
-        // is removed whatever the state and flags, so the next run creates it again.
+        // A failed create-time command leaves a container that never finished its setup; it is removed
+        // whatever the flags, so the next run creates it again.
         List.of(tool.removeArguments(options, containerName), tool.cleanupArguments(options)),
         () -> teardown(tool, containerName, false),
-        List::of);
+        () -> undoCreate(tool));
     return SessionLifecycle.run(steps, lifecycle.apply(tool, containerName),
         fresh, options.debug, executor.sessionExecutor(), state);
   }
@@ -127,6 +130,19 @@ public final class ShellCommand implements Callable<Integer> {
     tool.staleContainers(options, projectDir, executor::capture).stream()
         .filter(name -> !name.equals(keep))
         .forEach(name -> executor.execute(tool.removeArguments(options, name), options.debug));
+  }
+
+  // The container name is shared by every terminal of the project, so a create that failed on a name
+  // conflict must not remove by name. Only a container carrying this invocation's label is removed, by
+  // its ID; without one there is nothing to undo, and the image is left alone as well.
+  private List<List<String>> undoCreate(final ShellCLI tool) {
+    final var created = tool.createdContainers(options, executor::capture);
+    if (created.isEmpty()) {
+      return List.of();
+    }
+    return Stream.concat(
+        created.stream().map(id -> tool.removeArguments(options, id)),
+        Stream.of(tool.cleanupArguments(options))).toList();
   }
 
   // Computed after the attach returns, so it reflects whoever is still attached. While another

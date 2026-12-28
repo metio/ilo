@@ -332,6 +332,16 @@ class ShellCommandTest extends TestMethodSources {
         .noneMatch(command -> "rm".equals(command.get(1)) && command.contains(keep)));
   }
 
+  // Runs a session whose executed steps return the given exit codes; the skipped (empty) pull and build
+  // of an absent container consume one each.
+  private void assertFailure(final ContainerState state, final int exitCode, final List<String> operations,
+      final Integer... exitCodes) {
+    executor.probeState(state);
+    executor.exitCodes(exitCodes);
+    assertEquals(exitCode, shell.call());
+    assertIterableEquals(operations, operations());
+  }
+
   // Injects one lifecycle command per phase; each runs as '<runtime> exec <name> <phase>'.
   private void withLifecycle() {
     shell.lifecycle((tool, name) -> new SessionLifecycle.Lifecycle(
@@ -346,11 +356,7 @@ class ShellCommandTest extends TestMethodSources {
   void discardsOnCreateFailure(final String runtime) {
     useRuntime(runtime);
     withLifecycle();
-    executor.probeState(ContainerState.ABSENT);
-    // pull (empty), build (empty), run, onCreate
-    executor.exitCodes(0, 0, 0, 5);
-    assertEquals(5, shell.call());
-    assertIterableEquals(List.of("run", "exec", "rm"), operations());
+    assertFailure(ContainerState.ABSENT, 5, List.of("run", "exec", "rm"), 0, 0, 0, 5);
   }
 
   @ParameterizedTest
@@ -360,10 +366,7 @@ class ShellCommandTest extends TestMethodSources {
     useRuntime(runtime);
     withLifecycle();
     options.keepRunningOnExit = true;
-    executor.probeState(ContainerState.ABSENT);
-    executor.exitCodes(0, 0, 0, 5);
-    assertEquals(5, shell.call());
-    assertIterableEquals(List.of("run", "exec", "rm"), operations());
+    assertFailure(ContainerState.ABSENT, 5, List.of("run", "exec", "rm"), 0, 0, 0, 5);
   }
 
   @ParameterizedTest
@@ -373,10 +376,7 @@ class ShellCommandTest extends TestMethodSources {
     useRuntime(runtime);
     withLifecycle();
     options.removeImage = true;
-    executor.probeState(ContainerState.ABSENT);
-    executor.exitCodes(0, 0, 0, 5);
-    assertEquals(5, shell.call());
-    assertIterableEquals(List.of("run", "exec", "rm", "rmi"), operations());
+    assertFailure(ContainerState.ABSENT, 5, List.of("run", "exec", "rm", "rmi"), 0, 0, 0, 5);
   }
 
   @ParameterizedTest
@@ -386,11 +386,7 @@ class ShellCommandTest extends TestMethodSources {
     useRuntime(runtime);
     withLifecycle();
     options.keepRunningOnExit = true;
-    executor.probeState(ContainerState.ABSENT);
-    // pull (empty), build (empty), run, onCreate, onStart
-    executor.exitCodes(0, 0, 0, 0, 6);
-    assertEquals(6, shell.call());
-    assertIterableEquals(List.of("run", "exec", "exec", "stop"), operations());
+    assertFailure(ContainerState.ABSENT, 6, List.of("run", "exec", "exec", "stop"), 0, 0, 0, 0, 6);
   }
 
   @ParameterizedTest
@@ -414,41 +410,22 @@ class ShellCommandTest extends TestMethodSources {
   @DisplayName("keeps another terminal's container and the image when the create fails on a name conflict")
   void keepsForeignContainerOnNameConflict(final String runtime) {
     useRuntime(runtime);
-    executor.probeState(ContainerState.ABSENT);
     executor.processesOutput("PID PPID COMMAND\n1 0 sh\n2 1 sleep\n42 0 bash\n");
-    // pull (empty), build (empty), run — for each of the two calls
-    executor.exitCodes(0, 0, 125, 0, 0, 125);
-    assertEquals(125, shell.call());
-    assertIterableEquals(List.of("run"), operations());
+    assertFailure(ContainerState.ABSENT, 125, List.of("run"), 0, 0, 125);
     options.removeImage = true;
-    assertEquals(125, shell.call());
-    assertIterableEquals(List.of("run", "run"), operations());
+    assertFailure(ContainerState.ABSENT, 125, List.of("run", "run"), 0, 0, 125);
   }
 
   @ParameterizedTest
   @MethodSource("dockerLikeRuntimes")
-  @DisplayName("removes the container a failed create left behind by its ID")
+  @DisplayName("removes the container a failed create left behind by its ID, and its image only with --remove-image")
   void removesOwnContainerOnCreateFailure(final String runtime) {
     useRuntime(runtime);
-    executor.probeState(ContainerState.ABSENT);
     executor.createdOutput("abc123\n");
-    executor.exitCodes(0, 0, 125);
-    assertEquals(125, shell.call());
-    assertIterableEquals(List.of("run", "rm"), operations());
+    assertFailure(ContainerState.ABSENT, 125, List.of("run", "rm"), 0, 0, 125);
     assertEquals("abc123", executor.executed().getLast().getLast());
-  }
-
-  @ParameterizedTest
-  @MethodSource("dockerLikeRuntimes")
-  @DisplayName("removes the image too when a failed create left a container behind with --remove-image")
-  void removesOwnContainerAndImageOnCreateFailure(final String runtime) {
-    useRuntime(runtime);
     options.removeImage = true;
-    executor.probeState(ContainerState.ABSENT);
-    executor.createdOutput("abc123\n");
-    executor.exitCodes(0, 0, 125);
-    assertEquals(125, shell.call());
-    assertIterableEquals(List.of("run", "rm", "rmi"), operations());
+    assertFailure(ContainerState.ABSENT, 125, List.of("run", "rm", "run", "rm", "rmi"), 0, 0, 125);
   }
 
   @ParameterizedTest
@@ -466,27 +443,13 @@ class ShellCommandTest extends TestMethodSources {
 
   @ParameterizedTest
   @MethodSource("dockerLikeRuntimes")
-  @DisplayName("tears the container down when an attach-time lifecycle command failed")
+  @DisplayName("tears the container down when an attach-time command failed, unless --keep-running is given")
   void tearsDownOnAttachFailure(final String runtime) {
     useRuntime(runtime);
     withLifecycle();
-    executor.probeState(ContainerState.RUNNING);
-    executor.exitCodes(4);
-    assertEquals(4, shell.call());
-    assertIterableEquals(List.of("exec", "stop"), operations());
-  }
-
-  @ParameterizedTest
-  @MethodSource("dockerLikeRuntimes")
-  @DisplayName("keeps the container running when an attach-time command failed with --keep-running")
-  void keepsRunningOnAttachFailure(final String runtime) {
-    useRuntime(runtime);
-    withLifecycle();
+    assertFailure(ContainerState.RUNNING, 4, List.of("exec", "stop"), 4);
     options.keepRunningOnExit = true;
-    executor.probeState(ContainerState.RUNNING);
-    executor.exitCodes(4);
-    assertEquals(4, shell.call());
-    assertIterableEquals(List.of("exec"), operations());
+    assertFailure(ContainerState.RUNNING, 4, List.of("exec", "stop", "exec"), 4);
   }
 
   private void useRuntime(final String runtime) {

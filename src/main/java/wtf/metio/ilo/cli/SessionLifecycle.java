@@ -30,11 +30,12 @@ import java.util.function.Supplier;
  * recreate.
  * <p>
  * A failed step cleans up according to what it leaves undone, so the next run takes the path that
- * re-runs it: a failed create or create-time command removes the container (the next run sees it
- * absent and creates it again), a failed start-time command halts it (the next run sees it stopped
- * and starts it again), and a failed attach-time command tears it down as the end of the attach
- * would. A failed pull, build or start leaves nothing to clean up. The failing exit code is reported,
- * whatever the cleanup returns, and an exception thrown by a step triggers the same cleanup.
+ * re-runs it: a failed create removes the container only if this run made one, a failed create-time
+ * command removes it (the next run sees it absent and creates it again), a failed start-time command
+ * halts it (the next run sees it stopped and starts it again), and a failed attach-time command tears it
+ * down as the end of the attach would. A failed pull, build or start leaves nothing to clean up. The
+ * failing exit code is reported, whatever the cleanup returns, and an exception thrown by a step
+ * triggers the same cleanup.
  */
 public final class SessionLifecycle {
 
@@ -62,11 +63,13 @@ public final class SessionLifecycle {
    * The command lines for each step of a session. Any list may be empty, in which case that step is
    * skipped (e.g. {@code pull}/{@code build} for an image that needs neither).
    *
-   * @param discard Run when the create step or a create-time lifecycle command fails: removes the
-   *                container, so the next run creates it again and re-runs the create-time commands.
-   * @param halt    Run when a start-time lifecycle command fails: brings the container down, so the
-   *                next run starts it again and re-runs the start-time commands. Computed lazily, like
-   *                the teardown, so it can observe whether another session is attached.
+   * @param discard    Run when a create-time lifecycle command fails: removes the container, so the next
+   *                   run creates it again and re-runs the create-time commands.
+   * @param halt       Run when a start-time lifecycle command fails: brings the container down, so the
+   *                   next run starts it again and re-runs the start-time commands. Computed lazily,
+   *                   like the teardown, so it can observe whether another session is attached.
+   * @param undoCreate Run when the create step fails: removes the container it left behind, if this run
+   *                   made one. Computed lazily, since it queries the runtime for that container.
    */
   public record Steps(
       List<String> remove,
@@ -149,7 +152,7 @@ public final class SessionLifecycle {
       return firstNonZero(
           () -> executor.execute(steps.pull(), debug),
           () -> executor.execute(steps.build(), debug),
-          () -> guarded(() -> executor.execute(steps.create(), debug), steps::discard, debug, executor),
+          () -> guarded(() -> executor.execute(steps.create(), debug), steps.undoCreate(), debug, executor),
           () -> guarded(() -> runLifecycle(lifecycle.onCreate(), debug, executor), steps::discard, debug, executor),
           () -> guarded(() -> runLifecycle(lifecycle.onStart(), debug, executor), steps.halt(), debug, executor));
     }
@@ -162,8 +165,8 @@ public final class SessionLifecycle {
   }
 
   // Runs a step and, when it fails or throws, runs the cleanup best-effort before reporting the step's
-  // own result: cleanup exit codes are ignored, and a cleanup failure while the step threw is attached
-  // to the step's exception as suppressed instead of replacing it.
+  // own result: cleanup exit codes are ignored, and a cleanup that throws is printed when the step
+  // returned an exit code, or attached to the step's exception as suppressed.
   private static int guarded(
       final IntSupplier step,
       final Supplier<List<List<String>>> cleanup,
@@ -181,7 +184,11 @@ public final class SessionLifecycle {
       throw failure;
     }
     if (0 != exitCode) {
-      runAll(cleanup.get(), debug, executor);
+      try {
+        runAll(cleanup.get(), debug, executor);
+      } catch (final RuntimeException cleanupFailure) {
+        System.err.println("ilo: cleaning up after the failure did not succeed: " + cleanupFailure.getMessage());
+      }
     }
     return exitCode;
   }

@@ -62,6 +62,7 @@ final class ShellArguments {
         // Label the container so it can be found and cleaned up later, e.g. by the probe and the
         // stale-container sweep.
         of("--label", "ilo.managed=true", "--label", "ilo.project=" + currentDir),
+        maybe(Strings.isNotBlank(options.sessionId()), "--label", "ilo.session=" + options.sessionId()),
         fromList(expand.expand(options.runtimeRunOptions)),
         fromList(projectMount),
         of("--workdir", workingDir),

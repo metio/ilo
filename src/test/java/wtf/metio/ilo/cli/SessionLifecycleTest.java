@@ -7,6 +7,8 @@ package wtf.metio.ilo.cli;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import uk.org.webcompere.systemstubs.jupiter.SystemStubsExtension;
 import uk.org.webcompere.systemstubs.stream.SystemErr;
 import uk.org.webcompere.systemstubs.stream.SystemOut;
@@ -294,63 +296,22 @@ class SessionLifecycleTest {
   private static final SessionLifecycle.Lifecycle FULL = new SessionLifecycle.Lifecycle(
       List.of(step("onCreate")), List.of(step("onStart")), List.of(step("onAttach")));
 
-  @Test
-  @DisplayName("removes the container when a create-time lifecycle command fails")
-  void shouldDiscardOnCreateLifecycleFailure() {
+  @ParameterizedTest(name = "{0} fails on {1}, fresh: {2}")
+  @DisplayName("cleans up according to the step that failed and reports its exit code")
+  @CsvSource({
+      "create, ABSENT, false, pull build create undoCreate",
+      "onCreate, ABSENT, false, pull build create onCreate discard",
+      "onCreate, RUNNING, true, remove pull build create onCreate discard",
+      "onStart, ABSENT, false, pull build create onCreate onStart halt",
+      "onStart, STOPPED, false, start onStart halt",
+      "start, STOPPED, false, start"
+  })
+  void shouldCleanUpAfterFailure(final String failing, final ContainerState state, final boolean fresh,
+      final String expected) {
     final var executor = new RecordingExecutor();
-    executor.failures.put("onCreate", 5);
-    final var exitCode = SessionLifecycle.run(STEPS, FULL, false, false, executor, ContainerState.ABSENT);
-    assertEquals(5, exitCode);
-    assertIterableEquals(List.of("pull", "build", "create", "onCreate", "discard"), executor.executed);
-  }
-
-  @Test
-  @DisplayName("undoes a failed creation without discarding the container by name")
-  void shouldUndoCreateOnCreateFailure() {
-    final var executor = new RecordingExecutor();
-    executor.failures.put("create", 125);
-    final var exitCode = SessionLifecycle.run(STEPS, FULL, false, false, executor, ContainerState.ABSENT);
-    assertEquals(125, exitCode);
-    assertIterableEquals(List.of("pull", "build", "create", "undoCreate"), executor.executed);
-  }
-
-  @Test
-  @DisplayName("halts but keeps a created container when a start-time lifecycle command fails")
-  void shouldHaltOnStartLifecycleFailureWhenAbsent() {
-    final var executor = new RecordingExecutor();
-    executor.failures.put("onStart", 6);
-    final var exitCode = SessionLifecycle.run(STEPS, FULL, false, false, executor, ContainerState.ABSENT);
-    assertEquals(6, exitCode);
-    assertIterableEquals(List.of("pull", "build", "create", "onCreate", "onStart", "halt"), executor.executed);
-  }
-
-  @Test
-  @DisplayName("halts a started container when a start-time lifecycle command fails")
-  void shouldHaltOnStartLifecycleFailureWhenStopped() {
-    final var executor = new RecordingExecutor();
-    executor.failures.put("onStart", 6);
-    final var exitCode = SessionLifecycle.run(STEPS, FULL, false, false, executor, ContainerState.STOPPED);
-    assertEquals(6, exitCode);
-    assertIterableEquals(List.of("start", "onStart", "halt"), executor.executed);
-  }
-
-  @Test
-  @DisplayName("runs no cleanup when starting a stopped container fails")
-  void shouldNotCleanUpOnStartFailure() {
-    final var executor = new RecordingExecutor();
-    executor.failures.put("start", 1);
-    final var exitCode = SessionLifecycle.run(STEPS, FULL, false, false, executor, ContainerState.STOPPED);
-    assertEquals(1, exitCode);
-    assertIterableEquals(List.of("start"), executor.executed);
-  }
-
-  @Test
-  @DisplayName("removes the recreated container when a create-time lifecycle command fails on a fresh run")
-  void shouldDiscardOnCreateLifecycleFailureWhenFresh() {
-    final var executor = new RecordingExecutor();
-    executor.failures.put("onCreate", 5);
-    SessionLifecycle.run(STEPS, FULL, true, false, executor, ContainerState.RUNNING);
-    assertIterableEquals(List.of("remove", "pull", "build", "create", "onCreate", "discard"), executor.executed);
+    executor.failures.put(failing, 5);
+    assertEquals(5, SessionLifecycle.run(STEPS, FULL, fresh, false, executor, state));
+    assertIterableEquals(List.of(expected.split(" ")), executor.executed);
   }
 
   @Test
