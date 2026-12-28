@@ -12,8 +12,10 @@ import wtf.metio.ilo.model.CliExecutor;
 import wtf.metio.ilo.version.VersionProvider;
 
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.function.BiFunction;
+import java.util.stream.Stream;
 
 @CommandLine.Command(
     name = "shell",
@@ -87,6 +89,7 @@ public final class ShellCommand implements Callable<Integer> {
     // image. That probe only matters when the container is created — a reused one already has them baked
     // in — so it is deferred to here rather than run on every invocation.
     RemoteUser.pinKeepId(tool, options, executor::capture, creating);
+    options.sessionId(UUID.randomUUID().toString());
     final var steps = new SessionLifecycle.Steps(
         // When starting fresh, only remove a container that actually exists — running 'rm' against an
         // absent one would print a spurious "no such container" error on every clean-slate first run.
@@ -99,7 +102,12 @@ public final class ShellCommand implements Callable<Integer> {
         creating ? tool.createArguments(options, containerName) : List.of(),
         tool.startArguments(options, containerName),
         tool.attachArguments(options, containerName),
-        () -> teardown(tool, containerName));
+        () -> teardown(tool, containerName, true),
+        // A failed create-time command leaves a container that never finished its setup; it is removed
+        // whatever the flags, so the next run creates it again.
+        List.of(tool.removeArguments(options, containerName), tool.cleanupArguments(options)),
+        () -> teardown(tool, containerName, false),
+        () -> undoCreate(tool));
     return SessionLifecycle.run(steps, lifecycle.apply(tool, containerName),
         fresh, options.debug, executor.sessionExecutor(), state);
   }
@@ -124,11 +132,27 @@ public final class ShellCommand implements Callable<Integer> {
         .forEach(name -> executor.execute(tool.removeArguments(options, name), options.debug));
   }
 
+  // The container name is shared by every terminal of the project, so a create that failed on a name
+  // conflict must not remove by name. Only a container carrying this invocation's label is removed, by
+  // its ID; without one there is nothing to undo, and the image is left alone as well.
+  private List<List<String>> undoCreate(final ShellCLI tool) {
+    final var created = tool.createdContainers(options, executor::capture);
+    if (created.isEmpty()) {
+      return List.of();
+    }
+    return Stream.concat(
+        created.stream().map(id -> tool.removeArguments(options, id)),
+        Stream.of(tool.cleanupArguments(options))).toList();
+  }
+
   // Computed after the attach returns, so it reflects whoever is still attached. While another
   // terminal has the container open the environment is left running; once this is the last session
   // out, the container is stopped but kept for reuse, or — with '--remove-image' — removed along with
   // its image to restore clean-slate-every-run.
-  private List<List<String>> teardown(final ShellCLI tool, final String containerName) {
+  // A failed start-time setup ignores '--keep-running': a running container would be attached to on
+  // the next run without its start-time commands ever having succeeded.
+  private List<List<String>> teardown(
+      final ShellCLI tool, final String containerName, final boolean honourKeepRunning) {
     if (otherSessionsAttached(tool, containerName)) {
       if (options.removeImage) {
         System.err.println("ilo: another session is still attached, so --remove-image is skipped; "
@@ -141,7 +165,7 @@ public final class ShellCommand implements Callable<Integer> {
     }
     // Leaving the container running keeps its background processes alive and makes the next attach
     // instant; an explicit '--remove-image' still wins over it.
-    if (options.keepRunningOnExit) {
+    if (honourKeepRunning && options.keepRunningOnExit) {
       return List.of();
     }
     return List.of(tool.stopArguments(options, containerName));

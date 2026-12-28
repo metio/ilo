@@ -7,7 +7,10 @@ package wtf.metio.ilo.cli;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import uk.org.webcompere.systemstubs.jupiter.SystemStubsExtension;
+import uk.org.webcompere.systemstubs.stream.SystemErr;
 import uk.org.webcompere.systemstubs.stream.SystemOut;
 import wtf.metio.ilo.errors.RuntimeIOException;
 
@@ -35,10 +38,13 @@ class SessionLifecycleTest {
       List.of("create"),
       List.of("start"),
       List.of("attach"),
-      () -> List.of(List.of("stop")));
+      () -> List.of(List.of("stop")),
+      List.of(List.of("discard")),
+      () -> List.of(List.of("halt")),
+      () -> List.of(List.of("undoCreate")));
 
   // Records the first token of every non-empty command line and returns configurable exit codes.
-  private static final class RecordingExecutor implements SessionLifecycle.Executor {
+  private static class RecordingExecutor implements SessionLifecycle.Executor {
     final List<String> executed = new ArrayList<>();
     final Map<String, Integer> failures = new HashMap<>();
 
@@ -253,7 +259,7 @@ class SessionLifecycleTest {
     final var lifecycle = new SessionLifecycle.Lifecycle(List.of(), List.of(), List.of(step("onAttach")));
     final var exitCode = SessionLifecycle.run(STEPS, lifecycle, false, false, executor, ContainerState.RUNNING);
     assertEquals(4, exitCode);
-    assertFalse(executor.executed.contains("attach"));
+    assertIterableEquals(List.of("onAttach", "stop"), executor.executed);
   }
 
   @Test
@@ -275,7 +281,10 @@ class SessionLifecycleTest {
     final var steps = new SessionLifecycle.Steps(
         List.of("remove"), List.of("pull"), List.of("build"),
         List.of("create"), List.of("start"), List.of("attach"),
-        () -> List.of(List.of("stop"), List.of("rmi")));
+        () -> List.of(List.of("stop"), List.of("rmi")),
+        List.of(List.of("discard")),
+        () -> List.of(List.of("halt")),
+      () -> List.of(List.of("undoCreate")));
     final var exitCode = SessionLifecycle.run(steps, SessionLifecycle.Lifecycle.none(),
         false, false, executor, ContainerState.RUNNING);
     assertEquals(0, exitCode);
@@ -283,4 +292,91 @@ class SessionLifecycleTest {
     assertTrue(executor.executed.contains("rmi"));
   }
 
+  // The lifecycle used by the failure-cleanup tests: one single-command step per phase.
+  private static final SessionLifecycle.Lifecycle FULL = new SessionLifecycle.Lifecycle(
+      List.of(step("onCreate")), List.of(step("onStart")), List.of(step("onAttach")));
+
+  @ParameterizedTest(name = "{0} fails on {1}, fresh: {2}")
+  @DisplayName("cleans up according to the step that failed and reports its exit code")
+  @CsvSource({
+      "create, ABSENT, false, pull build create undoCreate",
+      "onCreate, ABSENT, false, pull build create onCreate discard",
+      "onCreate, RUNNING, true, remove pull build create onCreate discard",
+      "onStart, ABSENT, false, pull build create onCreate onStart halt",
+      "onStart, STOPPED, false, start onStart halt",
+      "start, STOPPED, false, start"
+  })
+  void shouldCleanUpAfterFailure(final String failing, final ContainerState state, final boolean fresh,
+      final String expected) {
+    final var executor = new RecordingExecutor();
+    executor.failures.put(failing, 5);
+    assertEquals(5, SessionLifecycle.run(STEPS, FULL, fresh, false, executor, state));
+    assertIterableEquals(List.of(expected.split(" ")), executor.executed);
+  }
+
+  @Test
+  @DisplayName("reports the failing command's exit code when the cleanup fails too")
+  void shouldKeepExitCodeWhenDiscardFails() {
+    final var executor = new RecordingExecutor();
+    executor.failures.put("onCreate", 5);
+    executor.failures.put("discard", 1);
+    final var exitCode = SessionLifecycle.run(STEPS, FULL, false, false, executor, ContainerState.ABSENT);
+    assertEquals(5, exitCode);
+  }
+
+  @Test
+  @DisplayName("reports the failing command's exit code when the cleanup throws")
+  void shouldKeepExitCodeWhenDiscardThrows(final SystemErr systemErr) {
+    final SessionLifecycle.Executor executor = (arguments, _) -> {
+      if (arguments.contains("discard")) {
+        throw new RuntimeIOException(new IOException("cleanup"));
+      }
+      return arguments.contains("onCreate") ? 5 : 0;
+    };
+    assertEquals(5, SessionLifecycle.run(STEPS, FULL, false, false, executor, ContainerState.ABSENT));
+    assertTrue(systemErr.getText().startsWith("ilo: "), systemErr.getText());
+    assertTrue(systemErr.getText().contains("I/O error occurred."), systemErr.getText());
+  }
+
+  @Test
+  @DisplayName("removes the container before a parallel create-time command's exception propagates")
+  void shouldDiscardWhenAParallelStepThrows() {
+    final var executor = new RecordingExecutor() {
+      @Override
+      public SessionLifecycle.CommandResult executeCaptured(final List<String> arguments, final boolean debug) {
+        throw new RuntimeIOException(new IOException("boom"));
+      }
+    };
+    final var lifecycle = new SessionLifecycle.Lifecycle(
+        List.of(List.of(List.of("a"), List.of("b"))), List.of(), List.of());
+    assertThrows(RuntimeIOException.class,
+        () -> SessionLifecycle.run(STEPS, lifecycle, false, false, executor, ContainerState.ABSENT));
+    assertIterableEquals(List.of("pull", "build", "create", "discard"), executor.executed);
+  }
+
+  @Test
+  @DisplayName("keeps the step's exception and suppresses the one a failing cleanup throws")
+  void shouldSuppressCleanupException() {
+    final var cleanupFailure = new RuntimeIOException(new IOException("cleanup"));
+    final var executor = new RecordingExecutor() {
+      @Override
+      public synchronized int execute(final List<String> arguments, final boolean debug) {
+        if (arguments.contains("discard")) {
+          throw cleanupFailure;
+        }
+        return super.execute(arguments, debug);
+      }
+
+      @Override
+      public SessionLifecycle.CommandResult executeCaptured(final List<String> arguments, final boolean debug) {
+        throw new RuntimeIOException(new IOException("step"));
+      }
+    };
+    final var lifecycle = new SessionLifecycle.Lifecycle(
+        List.of(List.of(List.of("a"), List.of("b"))), List.of(), List.of());
+    final var thrown = assertThrows(RuntimeIOException.class,
+        () -> SessionLifecycle.run(STEPS, lifecycle, false, false, executor, ContainerState.ABSENT));
+    assertEquals("step", thrown.getCause().getMessage());
+    assertIterableEquals(List.of(cleanupFailure), List.of(thrown.getSuppressed()));
+  }
 }

@@ -117,6 +117,16 @@ abstract class DockerLikeTCK extends CliToolTCK<ShellOptions, ShellCLI> {
   }
 
   @Test
+  @DisplayName("labels the created container with the session ID and lists it by that label")
+  void sessionLabel() {
+    final var options = minimal();
+    options.sessionId("abc");
+    assertTrue(String.join(" ", tool().createArguments(options, CONTAINER)).contains(" --label ilo.session=abc "));
+    assertEquals(name() + " ps --all --filter label=ilo.session=abc --format {{.ID}}",
+        String.join(" ", tool().createdContainersArguments(options)));
+  }
+
+  @Test
   @DisplayName("leaves the image's entrypoint and command untouched when the override is off")
   void createWithoutOverrideCommand() {
     final var options = minimal();

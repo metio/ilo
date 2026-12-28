@@ -190,6 +190,22 @@ public final class Container implements ShellCLI {
     return ContainerListing.staleNames(capture.apply(staleContainersArguments(options, projectDir)), projectDir);
   }
 
+  @Override
+  public List<String> createdContainersArguments(final ShellOptions options) {
+    final var expand = OSSupport.expander();
+    // No label filter; the whole listing is read and filtered in createdContainers().
+    return flatten(
+        of(name()),
+        fromList(expand.expand(options.runtimeOptions)),
+        of("list", "--all", "--format", "json"));
+  }
+
+  @Override
+  public List<String> createdContainers(final ShellOptions options,
+      final Function<List<String>, String> capture) {
+    return ContainerListing.sessionNames(capture.apply(createdContainersArguments(options)), options.sessionId());
+  }
+
   // Session ref-counting (whether a second terminal still has the container open) is not supported:
   // this runtime has no host-side 'top' and 'inspect' exposes no PID, so there is no introspection the
   // shared ContainerProcesses logic could read. processesArguments and mainPidArguments are therefore

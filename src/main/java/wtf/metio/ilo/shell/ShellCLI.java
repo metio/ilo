@@ -41,10 +41,25 @@ public interface ShellCLI extends CliTool<ShellOptions> {
    */
   default List<String> staleContainers(final ShellOptions options, final String projectDir,
       final Function<List<String>, String> capture) {
-    return capture.apply(staleContainersArguments(options, projectDir)).lines()
-        .map(String::strip)
-        .filter(name -> !name.isBlank())
-        .toList();
+    return nonBlankLines(capture.apply(staleContainersArguments(options, projectDir)));
+  }
+
+  /**
+   * Lists the containers this invocation created, in any state, matched by the {@code ilo.session}
+   * label. A runtime that cannot filter its listing (Apple's {@code container}) overrides this to
+   * select the entries itself.
+   *
+   * @param options The options to use, holding the session ID.
+   * @param capture Runs a command line and returns its standard output.
+   * @return The IDs of the containers this invocation created.
+   */
+  default List<String> createdContainers(final ShellOptions options,
+      final Function<List<String>, String> capture) {
+    return nonBlankLines(capture.apply(createdContainersArguments(options)));
+  }
+
+  private static List<String> nonBlankLines(final String output) {
+    return output.lines().map(String::strip).filter(line -> !line.isBlank()).toList();
   }
 
   /**
@@ -107,6 +122,15 @@ public interface ShellCLI extends CliTool<ShellOptions> {
    * @return The listing command line.
    */
   List<String> staleContainersArguments(ShellOptions options, String projectDir);
+
+  /**
+   * Builds a command that lists the IDs of the containers this invocation created. The ID, unlike the
+   * name, never refers to a container another terminal creates in the meantime.
+   *
+   * @param options The options to use, holding the session ID.
+   * @return The listing command line.
+   */
+  List<String> createdContainersArguments(ShellOptions options);
 
   /**
    * Builds a command that lists the processes running inside the session's container, used to tell

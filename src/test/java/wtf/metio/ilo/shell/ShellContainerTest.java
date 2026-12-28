@@ -63,6 +63,16 @@ class ShellContainerTest {
   }
 
   @Test
+  @DisplayName("fingerprint ignores the session ID, so later runs reuse the container")
+  void shouldIgnoreSessionId() {
+    final var first = options();
+    first.sessionId("first");
+    final var second = options();
+    second.sessionId("second");
+    assertEquals(ShellContainer.fingerprint(first, PROJECT), ShellContainer.fingerprint(second, PROJECT));
+  }
+
+  @Test
   @DisplayName("fingerprint changes with the image")
   void shouldChangeWithImage() {
     final var other = options();

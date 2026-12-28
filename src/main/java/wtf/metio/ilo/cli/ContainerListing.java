@@ -10,6 +10,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
+import java.util.function.Predicate;
 
 /**
  * Interprets the JSON output of Apple's {@code container list --format json}. That runtime has no
@@ -55,16 +57,28 @@ public final class ContainerListing {
    * @return The names of this project's non-running containers.
    */
   public static List<String> staleNames(final String json, final String projectDir) {
-    final var names = new ArrayList<String>();
-    for (final var entry : entries(json)) {
-      if (projectDir.equals(labelOf(entry, "ilo.project")) && !RUNNING.equalsIgnoreCase(statusOf(entry))) {
-        final var name = nameOf(entry);
-        if (null != name && !name.isBlank()) {
-          names.add(name);
-        }
-      }
-    }
-    return names;
+    return names(json, entry -> projectDir.equals(labelOf(entry, "ilo.project"))
+        && !RUNNING.equalsIgnoreCase(statusOf(entry)));
+  }
+
+  /**
+   * Names the containers created by one invocation, in any state, matched by the {@code ilo.session}
+   * label.
+   *
+   * @param json      The captured {@code container list --format json} output.
+   * @param sessionId The ID of the invocation, matched against the {@code ilo.session} label.
+   * @return The names of the containers that invocation created.
+   */
+  public static List<String> sessionNames(final String json, final String sessionId) {
+    return names(json, entry -> sessionId.equals(labelOf(entry, "ilo.session")));
+  }
+
+  private static List<String> names(final String json, final Predicate<JsonNode> selected) {
+    return entries(json).stream()
+        .filter(selected)
+        .map(ContainerListing::nameOf)
+        .filter(Objects::nonNull)
+        .toList();
   }
 
   private static List<JsonNode> entries(final String json) {

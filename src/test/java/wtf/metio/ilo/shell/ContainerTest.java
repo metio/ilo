@@ -275,6 +275,23 @@ class ContainerTest extends CliToolTCK<ShellOptions, ShellCLI> {
   }
 
   @Test
+  @DisplayName("selects the containers of this session from the JSON listing, whatever their state")
+  void createdContainers() {
+    final var options = minimal();
+    options.sessionId("abc");
+    final Function<List<String>, String> capture = arguments -> {
+      assertEquals("container list --all --format json", String.join(" ", arguments));
+      return "["
+          + "{\"status\":\"stopped\",\"configuration\":{\"id\":\"ilo-a\",\"labels\":{\"ilo.session\":\"abc\"}}},"
+          + "{\"status\":\"running\",\"configuration\":{\"id\":\"ilo-b\",\"labels\":{\"ilo.session\":\"abc\"}}},"
+          + "{\"status\":\"stopped\",\"configuration\":{\"id\":\"ilo-c\",\"labels\":{\"ilo.session\":\"other\"}}},"
+          + "{\"status\":\"stopped\",\"configuration\":{\"id\":\"ilo-d\",\"labels\":{}}}"
+          + "]";
+    };
+    assertEquals(List.of("ilo-a", "ilo-b"), tool().createdContainers(options, capture));
+  }
+
+  @Test
   @DisplayName("does not introspect sessions: there is no host-side process listing")
   void processesUnsupported() {
     assertTrue(tool().processesArguments(minimal(), NAME).isEmpty());

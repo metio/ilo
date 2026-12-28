@@ -233,6 +233,19 @@ public final class ShellOptions implements Options {
     this.identitySource = identitySource;
   }
 
+  // Identifies the invocation that creates a container, so a failed create can be told apart from a
+  // container another terminal made under the same name. Not a command-line option, and not part of the
+  // container's identity: it differs on every run.
+  private String sessionId;
+
+  public String sessionId() {
+    return sessionId;
+  }
+
+  public void sessionId(final String sessionId) {
+    this.sessionId = sessionId;
+  }
+
   @Override
   public boolean debug() {
     return debug;
