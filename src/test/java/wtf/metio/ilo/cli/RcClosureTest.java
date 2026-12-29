@@ -161,6 +161,15 @@ class RcClosureTest {
   }
 
   @Test
+  @DisplayName("fingerprint covers the content of a run command file that references others")
+  void fingerprintCoversRootContent() throws IOException {
+    final var reference = reference(write("file", "shell\n"));
+    final var before = RcClosure.of(write(".ilo.rc", reference)).fingerprint();
+
+    assertNotEquals(before, RcClosure.of(write(".ilo.rc", reference + "--hostname=$(touch x)\n")).fingerprint());
+  }
+
+  @Test
   @DisplayName("fingerprint covers the state of a reference")
   void fingerprintCoversState() throws IOException {
     final var target = directory.resolve("target");
