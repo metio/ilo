@@ -274,6 +274,25 @@ class DevfileCommandTest {
   }
 
   @Test
+  @DisplayName("passes numeric and boolean env values on without a warning")
+  void shouldKeepNumericAndBooleanEnv(final SystemProperties properties, final SystemErr systemErr) {
+    final var captured = new AtomicReference<ShellOptions>();
+    final var command = new DevfileCommand(shellOptions -> {
+      captured.set(shellOptions);
+      return 42;
+    });
+    command.options = optionsFor("maven");
+    properties.set("user.dir", resourceDir("numeric-env"));
+
+    final var exitCode = command.call();
+
+    assertAll("numeric and boolean env values",
+        () -> assertEquals(42, exitCode, "exit code from the shell runner"),
+        () -> assertEquals(List.of("PORT=8080", "DEBUG=true"), captured.get().variables, "variables"),
+        () -> assertFalse(systemErr.getText().contains("has no value"), systemErr.getText()));
+  }
+
+  @Test
   @DisplayName("opens a shell for the first supported component when none is requested")
   void shouldRunFirstSupportedComponentWhenNoneRequested(final SystemProperties properties) {
     final var captured = new AtomicReference<ShellOptions>();

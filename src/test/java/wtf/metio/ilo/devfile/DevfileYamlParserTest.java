@@ -6,13 +6,19 @@ package wtf.metio.ilo.devfile;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 import wtf.metio.ilo.errors.DevfileYamlMissingException;
 import wtf.metio.ilo.errors.JsonParsingException;
+import wtf.metio.ilo.errors.RuntimeIOException;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -124,6 +130,43 @@ class DevfileYamlParserTest {
   void shouldRejectMalformedYaml() {
     final var malformed = findYamlIn("malformed");
     assertThrows(JsonParsingException.class, () -> parseDevfile(malformed));
+  }
+
+  @Test
+  @DisplayName("reports an I/O error for a devfile that cannot be read")
+  void shouldReportUnreadableDevfile(@TempDir final Path directory) {
+    assertThrows(RuntimeIOException.class, () -> parseDevfile(directory));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @DisplayName("keeps scalar env values as text and leaves everything else without a value")
+  @MethodSource("envValues")
+  void shouldReadEnvValue(final String entry, final String expected) {
+    final var env = toDevfile(tree("""
+        components:
+          - name: maven
+            container:
+              image: maven:latest
+              env:
+                - {%s}
+        """.formatted(entry))).components().get(0).container().env().get(0);
+    assertAll("env entry",
+        () -> assertEquals("KEY", env.name(), "name"),
+        () -> assertEquals(expected, env.value(), "value"));
+  }
+
+  static Stream<Arguments> envValues() {
+    return Stream.of(
+        Arguments.of("name: KEY, value: 8080", "8080"),
+        Arguments.of("name: KEY, value: true", "true"),
+        Arguments.of("name: KEY, value: 1.50", "1.5"),
+        Arguments.of("name: KEY, value: '8080'", "8080"),
+        Arguments.of("name: KEY, value: ''", ""),
+        Arguments.of("name: KEY, value: ~", "~"),
+        Arguments.of("name: KEY, value: null", null),
+        Arguments.of("name: KEY", null),
+        Arguments.of("name: KEY, value: {a: 1}", null),
+        Arguments.of("name: KEY, value: [1]", null));
   }
 
   @Test
