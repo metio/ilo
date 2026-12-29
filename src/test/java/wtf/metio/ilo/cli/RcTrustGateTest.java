@@ -6,6 +6,8 @@ package wtf.metio.ilo.cli;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -17,6 +19,9 @@ import uk.org.webcompere.systemstubs.stream.SystemErr;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -117,6 +122,75 @@ class RcTrustGateTest {
 
     assertFalse(RcTrustGate.askOnConsole(rc, false));
     assertTrue(systemErr.getText().contains("non-interactive"));
+  }
+
+  @Test
+  @DisplayName("prompts again when a referenced argument file changes")
+  void promptsAgainWhenReferencedFileChanges(@TempDir final Path directory) throws IOException {
+    final var other = Files.writeString(directory.resolve("other"), "--hostname=a\n");
+    final var rc = Files.writeString(directory.resolve(".ilo.rc"), "@" + other.toAbsolutePath() + "\n");
+    final var store = directory.resolve("trusted-rc");
+    final var changedFlags = new ArrayList<Boolean>();
+    final RcTrustGate.TrustPrompt prompt = (_, changed) -> changedFlags.add(changed);
+
+    assertTrue(new RcTrustGate(store, prompt).test(rc));
+    Files.writeString(other, "--hostname=$(touch x)\n");
+    assertTrue(new RcTrustGate(store, prompt).test(rc));
+
+    assertEquals(List.of(false, true), changedFlags);
+  }
+
+  @Test
+  @DisplayName("prompts again when a missing referenced argument file appears")
+  void promptsAgainWhenMissingReferenceAppears(@TempDir final Path directory) throws IOException {
+    final var missing = directory.resolve("missing").toAbsolutePath();
+    final var rc = Files.writeString(directory.resolve(".ilo.rc"), "@" + missing + "\n");
+    final var store = directory.resolve("trusted-rc");
+    final var changedFlags = new ArrayList<Boolean>();
+    final RcTrustGate.TrustPrompt prompt = (_, changed) -> changedFlags.add(changed);
+
+    assertTrue(new RcTrustGate(store, prompt).test(rc));
+    Files.writeString(missing, "--hostname=$(touch x)\n");
+    assertTrue(new RcTrustGate(store, prompt).test(rc));
+
+    assertEquals(List.of(false, true), changedFlags);
+  }
+
+  @Test
+  @EnabledOnOs({OS.LINUX, OS.MAC})
+  @DisplayName("refuses a path whose line feed would forge an entry for another file")
+  void refusesForgedEntry(@TempDir final Path directory) throws IOException {
+    final var other = Files.writeString(directory.resolve("other.rc"), "shell\n");
+    final var rc = Path.of(directory.toAbsolutePath() + "/x\n" + RcTrust.entry(other));
+    Files.createDirectories(rc.getParent());
+    Files.writeString(rc, "shell\n");
+    final var store = directory.resolve("trusted-rc");
+    final var asked = new AtomicBoolean();
+
+    final var loaded = new RcTrustGate(store, (_, _) -> {
+      asked.set(true);
+      return true;
+    }).test(rc);
+
+    assertAll(
+        () -> assertFalse(asked.get(), "prompt must not be invoked"),
+        () -> assertFalse(loaded, "file must not be loaded"),
+        () -> assertFalse(RcTrust.isTrusted(store, other), "other file must not become trusted"),
+        () -> assertFalse(Files.exists(store), "nothing must be stored"));
+  }
+
+  @Test
+  @EnabledOnOs({OS.LINUX, OS.MAC})
+  @DisplayName("prints a refused path without its control characters")
+  void printsRefusedPathEscaped(@TempDir final Path directory, final SystemErr systemErr) throws IOException {
+    final var parent = Files.createDirectory(directory.resolve("x\u001b[2J"));
+    final var rc = Files.writeString(parent.resolve(".ilo.rc"), "shell\n");
+
+    assertFalse(new RcTrustGate(directory.resolve("trusted-rc"), (_, _) -> true).test(rc));
+    assertAll(
+        () -> assertTrue(systemErr.getText().contains("ilo: refusing to load run command file "), systemErr.getText()),
+        () -> assertTrue(systemErr.getText().contains("x\\u001b[2J"), systemErr.getText()),
+        () -> assertFalse(systemErr.getText().contains("\u001b"), "raw escape character must not be printed"));
   }
 
 }

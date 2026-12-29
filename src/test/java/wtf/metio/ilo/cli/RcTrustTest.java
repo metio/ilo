@@ -10,6 +10,8 @@ import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import uk.org.webcompere.systemstubs.environment.EnvironmentVariables;
 import uk.org.webcompere.systemstubs.jupiter.SystemStubsExtension;
 import uk.org.webcompere.systemstubs.properties.SystemProperties;
@@ -18,6 +20,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -172,6 +175,48 @@ class RcTrustTest {
     environment.set("XDG_CONFIG_HOME", "");
     properties.set("user.home", "/home/user");
     assertEquals(Paths.get("/home/user/.config/ilo/trusted-rc"), RcTrust.trustStore());
+  }
+
+  @ParameterizedTest
+  @EnabledOnOs({OS.LINUX, OS.MAC})
+  @ValueSource(strings = {"\n", "\t", "\r", "\u001b", "\u007f", "\u0085"})
+  @DisplayName("never records a path that holds a control character")
+  void neverRecordsControlCharacters(final String control, @TempDir final Path directory) throws IOException {
+    final var parent = Files.createDirectory(directory.resolve("x" + control + "y"));
+    final var rc = Files.writeString(parent.resolve(".ilo.rc"), "shell\n");
+    final var store = directory.resolve("trusted-rc");
+
+    RcTrust.trust(store, rc);
+
+    assertFalse(Files.exists(store), "nothing must be stored");
+    assertFalse(RcTrust.isTrusted(store, rc));
+  }
+
+  @Test
+  @DisplayName("compares the whole path of a store entry")
+  void comparesWholePath(@TempDir final Path directory) throws IOException {
+    final var rc = Files.writeString(directory.resolve(".ilo.rc"), "shell\n");
+    final var path = rc.toAbsolutePath().normalize();
+    final var line = RcTrust.fingerprint(rc) + "\t/evil\t" + path;
+    final var store = Files.writeString(directory.resolve("trusted-rc"), line + "\n");
+
+    assertFalse(RcTrust.knowsPath(store, rc));
+    assertFalse(RcTrust.isTrusted(store, rc));
+
+    RcTrust.trust(store, rc);
+    assertEquals(List.of(line, RcTrust.entry(rc)), Files.readAllLines(store));
+  }
+
+  @Test
+  @DisplayName("ignores store lines without a separator and keeps them")
+  void keepsMalformedLines(@TempDir final Path directory) throws IOException {
+    final var rc = Files.writeString(directory.resolve(".ilo.rc"), "shell\n");
+    final var malformed = rc.toAbsolutePath().normalize().toString();
+    final var store = Files.writeString(directory.resolve("trusted-rc"), malformed + "\n");
+
+    assertFalse(RcTrust.knowsPath(store, rc));
+    RcTrust.trust(store, rc);
+    assertEquals(List.of(malformed, RcTrust.entry(rc)), Files.readAllLines(store));
   }
 
 }
