@@ -63,7 +63,7 @@ public final class Container implements ShellCLI {
   @Override
   public List<String> pullArguments(final ShellOptions options) {
     if (options.pull && Strings.isBlank(options.containerfile)) {
-      final var expand = OSSupport.expander();
+      final var expand = options.expander();
       return flatten(
           of(name()),
           fromList(expand.expand(options.runtimeOptions)),
@@ -82,7 +82,7 @@ public final class Container implements ShellCLI {
 
   @Override
   public List<String> probeArguments(final ShellOptions options, final String containerName) {
-    final var expand = OSSupport.expander();
+    final var expand = options.expander();
     // No name filter and no template format; the whole listing is read and matched in probeState().
     return flatten(
         of(name()),
@@ -98,7 +98,7 @@ public final class Container implements ShellCLI {
 
   @Override
   public List<String> removeArguments(final ShellOptions options, final String containerName) {
-    final var expand = OSSupport.expander();
+    final var expand = options.expander();
     return flatten(
         of(name()),
         fromList(expand.expand(options.runtimeOptions)),
@@ -107,7 +107,7 @@ public final class Container implements ShellCLI {
 
   @Override
   public List<String> createArguments(final ShellOptions options, final String containerName) {
-    final var expand = OSSupport.expander();
+    final var expand = options.expander();
     final var currentDir = System.getProperty("user.dir");
     final var workingDir = Optional.ofNullable(options.workingDir)
         .filter(Strings::isNotBlank)
@@ -133,7 +133,7 @@ public final class Container implements ShellCLI {
 
   @Override
   public List<String> startArguments(final ShellOptions options, final String containerName) {
-    final var expand = OSSupport.expander();
+    final var expand = options.expander();
     return flatten(
         of(name()),
         fromList(expand.expand(options.runtimeOptions)),
@@ -152,7 +152,7 @@ public final class Container implements ShellCLI {
 
   @Override
   public List<String> stopArguments(final ShellOptions options, final String containerName) {
-    final var expand = OSSupport.expander();
+    final var expand = options.expander();
     return flatten(
         of(name()),
         fromList(expand.expand(options.runtimeOptions)),
@@ -162,7 +162,7 @@ public final class Container implements ShellCLI {
   @Override
   public List<String> cleanupArguments(final ShellOptions options) {
     if (options.removeImage) {
-      final var expand = OSSupport.expander();
+      final var expand = options.expander();
       return flatten(
           of(name()),
           fromList(expand.expand(options.runtimeOptions)),
@@ -176,7 +176,7 @@ public final class Container implements ShellCLI {
 
   @Override
   public List<String> staleContainersArguments(final ShellOptions options, final String projectDir) {
-    final var expand = OSSupport.expander();
+    final var expand = options.expander();
     // No label/status filter; the whole listing is read and filtered in staleContainers().
     return flatten(
         of(name()),
@@ -192,7 +192,7 @@ public final class Container implements ShellCLI {
 
   @Override
   public List<String> createdContainersArguments(final ShellOptions options) {
-    final var expand = OSSupport.expander();
+    final var expand = options.expander();
     // No label filter; the whole listing is read and filtered in createdContainers().
     return flatten(
         of(name()),

@@ -71,21 +71,23 @@ public final class DevcontainerCommand implements Callable<Integer> {
       }
     }
 
+    final var variables = new DevcontainerVariables(System.getenv(), currentDir);
     if (isComposeBased(devcontainer)) {
-      if (Strings.isBlank(devcontainer.service())) {
+      final var composeOptions = composeOptions(options, devcontainer, json, variables);
+      if (Strings.isBlank(composeOptions.service)) {
         System.err.println("ilo: this compose-based devcontainer.json declares a dockerComposeFile but "
             + "no 'service' to attach to; add a \"service\" entry.");
         return CommandLine.ExitCode.USAGE;
       }
       final var command = new ComposeCommand();
-      command.options = composeOptions(options, devcontainer, json);
+      command.options = composeOptions;
       return command.call();
     } else if (usesImageOrDockerfile(devcontainer)) {
       final var command = new ShellCommand();
-      final var shellOptions = shellOptions(options, devcontainer, json);
+      final var shellOptions = shellOptions(options, devcontainer, json, variables);
       // A Dockerfile-only devcontainer declares no image name; give the build a stable tag to produce
       // and run from. An explicit image is kept as-is.
-      shellOptions.image = imageTag(devcontainer, json);
+      shellOptions.image = imageTag(shellOptions.image, json);
       // Fold the devcontainer.json into the container's identity so editing it — a lifecycle command,
       // a mount, anything — recreates the container on the next run and re-runs the creation lifecycle.
       shellOptions.identitySource(definition(json));
@@ -110,9 +112,9 @@ public final class DevcontainerCommand implements Callable<Integer> {
   // The image to tag and run: the declared image when set, otherwise a stable synthetic tag derived
   // from the devcontainer.json's location so the same project reuses the same built image.
   // visible for testing
-  static String imageTag(final Devcontainer devcontainer, final Path json) {
-    return Strings.isNotBlank(devcontainer.image())
-        ? devcontainer.image()
+  static String imageTag(final String image, final Path json) {
+    return Strings.isNotBlank(image)
+        ? image
         : ContainerNaming.containerName("ilo-devcontainer", json.toString());
   }
 

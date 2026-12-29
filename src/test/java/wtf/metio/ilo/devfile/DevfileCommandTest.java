@@ -6,7 +6,10 @@ package wtf.metio.ilo.devfile;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 import picocli.CommandLine;
 import uk.org.webcompere.systemstubs.jupiter.SystemStubsExtension;
 import uk.org.webcompere.systemstubs.properties.SystemProperties;
@@ -16,8 +19,11 @@ import wtf.metio.ilo.devfile.DevfileYaml.Container;
 import wtf.metio.ilo.devfile.DevfileYaml.Dockerfile;
 import wtf.metio.ilo.devfile.DevfileYaml.Env;
 import wtf.metio.ilo.devfile.DevfileYaml.Image;
+import wtf.metio.ilo.shell.Podman;
 import wtf.metio.ilo.shell.ShellOptions;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.NoSuchElementException;
@@ -301,6 +307,53 @@ class DevfileCommandTest {
     assertAll(
         () -> assertEquals(CommandLine.ExitCode.USAGE, command.call()),
         () -> assertTrue(systemErr.getText().contains("ilo can open"), systemErr.getText()));
+  }
+
+  @Test
+  @EnabledOnOs({OS.LINUX, OS.MAC})
+  @DisplayName("devfile values reach the runtime literally and run nothing on the host")
+  void shouldKeepDevfileValuesLiteral(@TempDir final Path directory) {
+    final var marker = directory.resolve("marker");
+    final var command = "$(touch " + marker + ")";
+    final var container = new Container("example:" + command, false, null, List.of(), List.of(),
+        List.of(new Env("X", command)));
+    final var image = new Image("tag" + command, new Dockerfile("Dockerfile" + command, "context" + command,
+        List.of("A=" + command)));
+
+    final var create = new Podman().createArguments(DevfileCommand.mapOptions(new DevfileOptions(),
+        devfile(new Component("container", container, emptyImage()))), "name");
+    final var build = new Podman().buildArguments(DevfileCommand.mapOptions(new DevfileOptions(),
+        devfile(new Component("image", emptyContainer(), image))));
+
+    assertAll(
+        () -> assertTrue(create.containsAll(List.of("example:" + command, "X=" + command)), create::toString),
+        () -> assertTrue(build.containsAll(List.of("tag" + command, "Dockerfile" + command, "context" + command,
+            "A=" + command)), build::toString),
+        () -> assertFalse(Files.exists(marker), "a value of the devfile ran on the host"));
+  }
+
+  @Test
+  @EnabledOnOs({OS.LINUX, OS.MAC})
+  @DisplayName("runtime options from the command line are expanded by the host shell")
+  void shouldExpandCommandLineOptions(final SystemProperties properties) {
+    properties.set("user.home", "/home/user");
+    final var options = new DevfileOptions();
+    options.runtimeOptions = List.of("~/o");
+    options.runtimePullOptions = List.of("~/p");
+    options.runtimeBuildOptions = List.of("~/b");
+    options.runtimeRunOptions = List.of("~/r");
+    options.runtimeCleanupOptions = List.of("~/c");
+    final var devfile = devfile(new Component("image", emptyContainer(),
+        new Image("image:latest", new Dockerfile("Dockerfile", ".", List.of("A=~/a")))));
+
+    final var shellOptions = DevfileCommand.mapOptions(options, devfile);
+
+    assertAll(
+        () -> assertEquals(List.of("/home/user/o"), shellOptions.runtimeOptions),
+        () -> assertEquals(List.of("/home/user/p"), shellOptions.runtimePullOptions),
+        () -> assertEquals(List.of("--build-arg", "A=~/a", "/home/user/b"), shellOptions.runtimeBuildOptions),
+        () -> assertEquals(List.of("/home/user/r"), shellOptions.runtimeRunOptions),
+        () -> assertEquals(List.of("/home/user/c"), shellOptions.runtimeCleanupOptions));
   }
 
   private static DevfileOptions optionsFor(final String component) {

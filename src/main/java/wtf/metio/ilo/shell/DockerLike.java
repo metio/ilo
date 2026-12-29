@@ -25,7 +25,7 @@ abstract class DockerLike implements ShellCLI {
   @Override
   public final List<String> pullArguments(final ShellOptions options) {
     if (options.pull && Strings.isBlank(options.containerfile)) {
-      final var expand = OSSupport.expander();
+      final var expand = options.expander();
       return flatten(
           of(name()),
           fromList(expand.expand(options.runtimeOptions)),
@@ -43,7 +43,7 @@ abstract class DockerLike implements ShellCLI {
 
   @Override
   public final List<String> probeArguments(final ShellOptions options, final String containerName) {
-    final var expand = OSSupport.expander();
+    final var expand = options.expander();
     // The runtimes treat 'name=' as a regex, so the '.' a slug may contain is escaped to match
     // literally and the anchors pin it to this exact container.
     final var nameFilter = "name=^" + containerName.replace(".", "\\.") + "$";
@@ -55,7 +55,7 @@ abstract class DockerLike implements ShellCLI {
 
   @Override
   public final List<String> removeArguments(final ShellOptions options, final String containerName) {
-    final var expand = OSSupport.expander();
+    final var expand = options.expander();
     return flatten(
         of(name()),
         fromList(expand.expand(options.runtimeOptions)),
@@ -64,7 +64,7 @@ abstract class DockerLike implements ShellCLI {
 
   @Override
   public final List<String> createArguments(final ShellOptions options, final String containerName) {
-    final var expand = OSSupport.expander();
+    final var expand = options.expander();
     final var currentDir = System.getProperty("user.dir");
     final var workingDir = Optional.ofNullable(options.workingDir)
         .filter(Strings::isNotBlank)
@@ -94,7 +94,7 @@ abstract class DockerLike implements ShellCLI {
 
   @Override
   public final List<String> startArguments(final ShellOptions options, final String containerName) {
-    final var expand = OSSupport.expander();
+    final var expand = options.expander();
     return flatten(
         of(name()),
         fromList(expand.expand(options.runtimeOptions)),
@@ -113,7 +113,7 @@ abstract class DockerLike implements ShellCLI {
 
   @Override
   public final List<String> staleContainersArguments(final ShellOptions options, final String projectDir) {
-    final var expand = OSSupport.expander();
+    final var expand = options.expander();
     // Each non-running state is listed explicitly; the runtimes OR repeated --filter status values,
     // so a still-running container in another terminal is left out.
     return flatten(
@@ -126,7 +126,7 @@ abstract class DockerLike implements ShellCLI {
 
   @Override
   public final List<String> createdContainersArguments(final ShellOptions options) {
-    final var expand = OSSupport.expander();
+    final var expand = options.expander();
     return flatten(
         of(name()),
         fromList(expand.expand(options.runtimeOptions)),
@@ -142,7 +142,7 @@ abstract class DockerLike implements ShellCLI {
 
   @Override
   public final List<String> processesArguments(final ShellOptions options, final String containerName) {
-    final var expand = OSSupport.expander();
+    final var expand = options.expander();
     // The default 'top' columns include PID and PPID for all three runtimes, which is all the caller
     // needs to distinguish the keepalive from attached sessions.
     return flatten(
@@ -153,7 +153,7 @@ abstract class DockerLike implements ShellCLI {
 
   @Override
   public final List<String> mainPidArguments(final ShellOptions options, final String containerName) {
-    final var expand = OSSupport.expander();
+    final var expand = options.expander();
     return flatten(
         of(name()),
         fromList(expand.expand(options.runtimeOptions)),
@@ -162,7 +162,7 @@ abstract class DockerLike implements ShellCLI {
 
   @Override
   public final List<String> stopArguments(final ShellOptions options, final String containerName) {
-    final var expand = OSSupport.expander();
+    final var expand = options.expander();
     return flatten(
         of(name()),
         fromList(expand.expand(options.runtimeOptions)),
@@ -172,7 +172,7 @@ abstract class DockerLike implements ShellCLI {
   @Override
   public final List<String> cleanupArguments(final ShellOptions options) {
     if (options.removeImage) {
-      final var expand = OSSupport.expander();
+      final var expand = options.expander();
       return flatten(
           of(name()),
           fromList(expand.expand(options.runtimeOptions)),

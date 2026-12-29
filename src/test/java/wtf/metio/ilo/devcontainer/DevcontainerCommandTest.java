@@ -362,7 +362,7 @@ class DevcontainerCommandTest {
   @Test
   void imageTagKeepsAnExplicitImage() {
     final var devcontainer = DevcontainerBuilder.builder().image("example:1").create();
-    assertEquals("example:1", DevcontainerCommand.imageTag(devcontainer, Paths.get("/p/.devcontainer/devcontainer.json")));
+    assertEquals("example:1", DevcontainerCommand.imageTag(devcontainer.image(), Paths.get("/p/.devcontainer/devcontainer.json")));
   }
 
   @Test
@@ -371,9 +371,9 @@ class DevcontainerCommandTest {
         .build(BuildBuilder.builder().dockerfile("Dockerfile").create())
         .create();
     final var json = Paths.get("/p/.devcontainer/devcontainer.json");
-    final var tag = DevcontainerCommand.imageTag(devcontainer, json);
+    final var tag = DevcontainerCommand.imageTag(devcontainer.image(), json);
     assertTrue(tag.startsWith("ilo-devcontainer-"), tag);
-    assertEquals(tag, DevcontainerCommand.imageTag(devcontainer, json), "tag must be stable for the same definition");
+    assertEquals(tag, DevcontainerCommand.imageTag(devcontainer.image(), json), "tag must be stable for the same definition");
   }
 
   @Test

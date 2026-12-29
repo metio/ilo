@@ -6,6 +6,8 @@ package wtf.metio.ilo.shell;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -19,6 +21,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -176,6 +179,22 @@ class ShellContainerTest {
     final var before = ShellContainer.fingerprint(options, PROJECT);
     Files.createDirectories(missing);
     assertEquals(before, ShellContainer.fingerprint(options, PROJECT));
+  }
+
+  @Test
+  @EnabledOnOs({OS.LINUX, OS.MAC})
+  @DisplayName("runs nothing on the host for literal options")
+  void fingerprintKeepsLiteralValues(@TempDir final Path directory) {
+    final var marker = directory.resolve("marker");
+    final var command = "$(touch " + marker + ")";
+    final var options = options();
+    options.hostExpansion(false);
+    options.image = "example:" + command;
+    options.variables = List.of("X=" + command);
+    options.runtimeRunOptions = List.of(command);
+
+    assertEquals(ShellContainer.name(options, PROJECT), ShellContainer.name(options, PROJECT));
+    assertFalse(Files.exists(marker), "a literal value ran on the host");
   }
 
 }

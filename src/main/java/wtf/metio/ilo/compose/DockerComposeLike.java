@@ -5,7 +5,6 @@
 package wtf.metio.ilo.compose;
 
 import wtf.metio.ilo.cli.Terminal;
-import wtf.metio.ilo.os.OSSupport;
 import wtf.metio.ilo.utils.Strings;
 
 import java.util.List;
@@ -22,7 +21,7 @@ abstract class DockerComposeLike implements ComposeCLI {
   @Override
   public final List<String> pullArguments(final ComposeOptions options) {
     if (options.pull) {
-      final var expand = OSSupport.expander();
+      final var expand = options.expander();
       return flatten(
           of(name(), command()),
           fromList(expand.expand(options.runtimeOptions)),
@@ -40,7 +39,7 @@ abstract class DockerComposeLike implements ComposeCLI {
   @Override
   public final List<String> buildArguments(final ComposeOptions options) {
     if (options.build) {
-      final var expand = OSSupport.expander();
+      final var expand = options.expander();
       return flatten(
           of(name(), command()),
           fromList(expand.expand(options.runtimeOptions)),
@@ -64,7 +63,7 @@ abstract class DockerComposeLike implements ComposeCLI {
 
   @Override
   public final List<String> createArguments(final ComposeOptions options, final List<String> composeFiles) {
-    final var expand = OSSupport.expander();
+    final var expand = options.expander();
     return flatten(
         of(name(), command()),
         fromList(expand.expand(options.runtimeOptions)),
@@ -78,7 +77,7 @@ abstract class DockerComposeLike implements ComposeCLI {
 
   @Override
   public final List<String> attachArguments(final ComposeOptions options, final String containerName) {
-    final var expand = OSSupport.expander();
+    final var expand = options.expander();
     // An explicit command is passed verbatim, not host-expanded, so its variables, globs and '$(...)'
     // resolve inside the container where they are meant to apply.
     final var command = Optional.ofNullable(options.arguments)
@@ -103,7 +102,7 @@ abstract class DockerComposeLike implements ComposeCLI {
   // run-services. With no service set it falls back to stopping the whole project.
   @Override
   public final List<String> stopArguments(final ComposeOptions options, final String containerName) {
-    final var expand = OSSupport.expander();
+    final var expand = options.expander();
     return flatten(
         of(name(), command()),
         fromList(expand.expand(options.runtimeOptions)),
@@ -117,7 +116,7 @@ abstract class DockerComposeLike implements ComposeCLI {
   // attached (see ContainerProcesses). 'top' reports the running service's container only.
   @Override
   public final List<String> processesArguments(final ComposeOptions options) {
-    final var expand = OSSupport.expander();
+    final var expand = options.expander();
     return flatten(
         of(name(), command()),
         fromList(expand.expand(options.runtimeOptions)),
@@ -131,7 +130,7 @@ abstract class DockerComposeLike implements ComposeCLI {
   // '--volumes', '--rmi all') are passed to it.
   @Override
   public final List<String> removeArguments(final ComposeOptions options, final String containerName) {
-    final var expand = OSSupport.expander();
+    final var expand = options.expander();
     return flatten(
         of(name(), command()),
         fromList(expand.expand(options.runtimeOptions)),
