@@ -402,22 +402,23 @@ The same holds for any flag that belongs on every run (`--volume`, `--publish`,
 `--remote-user`, …): put it in `.ilo.rc` rather than retyping it.
 
 **But edit `.ilo.rc` deliberately — each change costs an approval.** Editing the
-file re-triggers ilo's trust prompt: the next interactive run requires you to
-re-approve the rc file before it is loaded (and a non-interactive run silently
-skips an untrusted file — see *Notes & cautions* below). So only add an env var or
-flag you are confident you will need for **all** containers and runs in this
-project, and when several are needed, add them in a single edit rather than one at
-a time — fewer edits mean fewer manual approvals.
+file, or any `@file` argument file it references, re-triggers ilo's trust prompt:
+the next interactive run requires you to re-approve the rc file before it is
+loaded (and a non-interactive run silently skips an untrusted file — see *Notes &
+cautions* below). So only add an env var or flag you are confident you will need for
+**all** containers and runs in this project, and when several are needed, add them
+in a single edit rather than one at a time — fewer edits mean fewer manual approvals.
 
 ## Notes & cautions
 
 - **rc files run host shell expansion.** `.ilo.rc` / `.ilo/ilo.rc` are discovered
   automatically and their values are expanded by your host shell, so loading one
   can run arbitrary commands. The first time ilo sees an untrusted rc file it
-  prompts to trust it; in a non-interactive session an untrusted file is **not**
-  loaded. If a command silently runs without the expected environment, an
-  untrusted rc file may have been skipped — run it interactively once to trust it,
-  or use an explicit `@dev/...` argument file instead.
+  prompts to trust it, and trust covers every `@file` argument file it references,
+  so editing one of those prompts again as well. In a non-interactive session an
+  untrusted file is **not** loaded. If a command silently runs without the expected
+  environment, an untrusted rc file may have been skipped — run it interactively once
+  to trust it, or use an explicit `@dev/...` argument file instead.
 - **Don't add an rc file to a repo that forbids it.** Some repos (ilo's own, for
   example) explicitly tell you not to add `.ilo.rc` / `.ilo/ilo.rc` because ilo
   auto-loads them on *every* invocation. Use explicit `@dev/...` argument files

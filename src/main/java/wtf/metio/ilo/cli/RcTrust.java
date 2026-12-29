@@ -12,11 +12,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Persistent allowlist of trusted run command files.
@@ -24,15 +22,19 @@ import java.util.List;
  * <p>A run command file is auto-discovered from the working directory and can run arbitrary commands
  * on the host when ilo expands option values (command substitution like {@code $(...)} is evaluated
  * by a host shell). A file is therefore only loaded after the user has trusted it. Trust binds the
- * file's absolute path to a hash of its content, so moving the file to another path or changing its
- * content revokes trust and forces a fresh decision.</p>
+ * file's absolute path to the fingerprint of its {@link RcClosure}, which covers every argument file it
+ * pulls in. Moving the file to another path, changing its content, or changing, creating or removing a
+ * file it references revokes trust and forces a fresh decision.</p>
  *
- * <p>The trust check hashes the file's content and picocli then re-reads the same file to expand it as
- * an argument file, so there is a narrow time-of-check/time-of-use window in which a local actor with
- * write access could swap the content between the two reads. The window is accepted: exploiting it
- * requires the ability to write the file at exactly that instant, and an actor with that access could
- * simply have changed the file before the run — trust is a guard against unfamiliar project files, not
- * against a local attacker who already controls them.</p>
+ * <p>The store holds one {@code <fingerprint>TAB<path>} entry per line. A path with a control character
+ * could split its entry or forge one for another path, so such a path is never trusted or recorded.</p>
+ *
+ * <p>The trust check hashes the files of the closure and picocli then re-reads the same files to expand
+ * them as argument files, so there is a narrow time-of-check/time-of-use window in which a local actor
+ * with write access could swap the content of any of them between the two reads. The window is
+ * accepted: exploiting it requires the ability to write such a file at exactly that instant, and an
+ * actor with that access could simply have changed the file before the run — trust is a guard against
+ * unfamiliar project files, not against a local attacker who already controls them.</p>
  *
  * <p>Trusting is a read-modify-write under no cross-process lock, so two ilo runs trusting different
  * files at the same instant can lose one update. The atomic move keeps the store from ever being
@@ -56,12 +58,20 @@ public final class RcTrust {
 
   // visible for testing
   static boolean isTrusted(final Path store, final Path runCommandFile) {
-    return readStore(store).contains(entry(runCommandFile));
+    return isTrusted(store, RcClosure.of(runCommandFile));
+  }
+
+  static boolean isTrusted(final Path store, final RcClosure closure) {
+    if (closure.refusal().isPresent()) {
+      return false;
+    }
+    final var expected = Entry.of(closure);
+    return readStore(store).stream().map(Entry::parse).flatMap(Optional::stream).anyMatch(expected::equals);
   }
 
   /**
    * Reports whether the store already trusts the given path at <em>some</em> content. When this is
-   * true but {@link #isTrusted} is false, the file has changed since it was trusted.
+   * true but {@link #isTrusted} is false, the file or one it references has changed since it was trusted.
    *
    * @param store          The trust store to read.
    * @param runCommandFile The file to look up.
@@ -69,20 +79,24 @@ public final class RcTrust {
    */
   // visible for testing
   static boolean knowsPath(final Path store, final Path runCommandFile) {
-    final var suffix = "\t" + absolute(runCommandFile);
-    return readStore(store).stream().anyMatch(line -> line.endsWith(suffix));
+    final var path = absolute(runCommandFile);
+    return readStore(store).stream().anyMatch(line -> hasPath(line, path));
   }
 
   // visible for testing
   static void trust(final Path store, final Path runCommandFile) {
-    if (isTrusted(store, runCommandFile)) {
+    trust(store, RcClosure.of(runCommandFile));
+  }
+
+  static void trust(final Path store, final RcClosure closure) {
+    if (closure.refusal().isPresent() || isTrusted(store, closure)) {
       return;
     }
     // Replace any stale entry for the same path so a re-trusted file keeps a single, current entry.
-    final var suffix = "\t" + absolute(runCommandFile);
+    final var entry = Entry.of(closure);
     final var entries = new ArrayList<>(readStore(store));
-    entries.removeIf(line -> line.endsWith(suffix));
-    entries.add(entry(runCommandFile));
+    entries.removeIf(line -> hasPath(line, entry.path()));
+    entries.add(entry.line());
     try {
       final var parent = store.toAbsolutePath().getParent();
       Files.createDirectories(parent);
@@ -122,25 +136,22 @@ public final class RcTrust {
     }
   }
 
-  private static Path absolute(final Path runCommandFile) {
-    return runCommandFile.toAbsolutePath().normalize();
+  private static boolean hasPath(final String line, final String path) {
+    return Entry.parse(line).filter(entry -> entry.path().equals(path)).isPresent();
+  }
+
+  private static String absolute(final Path runCommandFile) {
+    return runCommandFile.toAbsolutePath().normalize().toString();
   }
 
   // visible for testing
   static String entry(final Path runCommandFile) {
-    return fingerprint(runCommandFile) + "\t" + absolute(runCommandFile);
+    return Entry.of(RcClosure.of(runCommandFile)).line();
   }
 
   // visible for testing
   static String fingerprint(final Path runCommandFile) {
-    try {
-      final var digest = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(runCommandFile));
-      return HexFormat.of().formatHex(digest);
-    } catch (final IOException exception) {
-      throw new RuntimeIOException(exception);
-    } catch (final NoSuchAlgorithmException exception) {
-      throw new IllegalStateException("SHA-256 is required to be present on every JVM", exception);
-    }
+    return RcClosure.of(runCommandFile).fingerprint();
   }
 
   // visible for testing
@@ -154,6 +165,25 @@ public final class RcTrust {
         ? Paths.get(xdgConfigHome)
         : Paths.get(System.getProperty("user.home"), ".config");
     return base.resolve("ilo").resolve("trusted-rc");
+  }
+
+  private record Entry(String fingerprint, String path) {
+
+    private static Entry of(final RcClosure closure) {
+      return new Entry(closure.fingerprint(), absolute(closure.root()));
+    }
+
+    // A line without a separator is no entry.
+    private static Optional<Entry> parse(final String line) {
+      final var separator = line.indexOf('\t');
+      return 0 > separator
+          ? Optional.empty()
+          : Optional.of(new Entry(line.substring(0, separator), line.substring(separator + 1)));
+    }
+
+    private String line() {
+      return fingerprint + "\t" + path;
+    }
   }
 
 }

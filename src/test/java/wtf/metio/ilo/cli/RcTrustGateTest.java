@@ -99,7 +99,7 @@ class RcTrustGateTest {
   @DisplayName("notice for a new file explains it is untrusted")
   void noticeForNewFile(@TempDir final Path directory) throws IOException {
     final var rc = Files.writeString(directory.resolve(".ilo.rc"), "shell\n");
-    final var notice = RcTrustGate.notice(rc, false);
+    final var notice = RcTrustGate.notice(RcClosure.of(rc), false);
     assertTrue(notice.contains("untrusted run command file"), notice);
     assertFalse(notice.contains("has changed"), notice);
   }
@@ -108,8 +108,37 @@ class RcTrustGateTest {
   @DisplayName("notice for a changed file explains the re-trust")
   void noticeForChangedFile(@TempDir final Path directory) throws IOException {
     final var rc = Files.writeString(directory.resolve(".ilo.rc"), "shell\n");
-    final var notice = RcTrustGate.notice(rc, true);
+    final var notice = RcTrustGate.notice(RcClosure.of(rc), true);
     assertTrue(notice.contains("has changed since you trusted it"), notice);
+  }
+
+  @Test
+  @DisplayName("notice names the referenced argument files")
+  void noticeNamesReferences(@TempDir final Path directory) throws IOException {
+    final var file = Files.writeString(directory.resolve("file"), "shell\n").toAbsolutePath();
+    final var missing = directory.resolve("missing").toAbsolutePath();
+    final var folder = Files.createDirectory(directory.resolve("folder")).toAbsolutePath();
+    final var rc = Files.writeString(directory.resolve(".ilo.rc"),
+        "@" + file + "\n@" + missing + "\n@" + folder + "\n");
+
+    assertEquals(List.of(
+        "ilo found an untrusted run command file: " + rc.toAbsolutePath(),
+        "Loading it lets it run arbitrary commands on your machine.",
+        "It also loads these argument files, and trusting covers them too:",
+        "  " + file,
+        "  " + missing + " (missing)",
+        "  " + folder + " (directory)"), RcTrustGate.notice(RcClosure.of(rc), false).lines().toList());
+  }
+
+  @Test
+  @DisplayName("notice for a file without references has two lines")
+  void noticeWithoutReferences(@TempDir final Path directory) throws IOException {
+    final var rc = Files.writeString(directory.resolve(".ilo.rc"), "shell\n");
+
+    assertEquals(List.of(
+        "ilo: the run command file " + rc.toAbsolutePath() + " has changed since you trusted it.",
+        "Re-trusting it lets the new content run arbitrary commands on your machine."),
+        RcTrustGate.notice(RcClosure.of(rc), true).lines().toList());
   }
 
   @Test
@@ -120,7 +149,7 @@ class RcTrustGateTest {
     assertFalse(Terminal.isInteractive(), "test JVM must not be treated as interactive");
     final var rc = Files.writeString(directory.resolve(".ilo.rc"), "shell\n");
 
-    assertFalse(RcTrustGate.askOnConsole(rc, false));
+    assertFalse(RcTrustGate.askOnConsole(RcClosure.of(rc), false));
     assertTrue(systemErr.getText().contains("non-interactive"));
   }
 

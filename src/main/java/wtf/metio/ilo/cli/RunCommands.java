@@ -45,15 +45,16 @@ public final class RunCommands {
   static Stream<String> locate(final Path baseDirectory, final Predicate<? super Path> trustGate) {
     final var rcFiles = System.getenv().get(EnvironmentVariables.ILO_RC.name());
     if (null != rcFiles && !rcFiles.isBlank()) {
-      // Files named explicitly via ILO_RC are an opt-in by the user and are loaded as-is. A blank value
-      // is treated as unset (rather than an accidental kill-switch), so auto-discovery still runs; use
-      // --no-rc to disable run command files entirely.
+      // Files named explicitly via ILO_RC are an opt-in by the user and are loaded as-is, together with
+      // the argument files they reference. A blank value is treated as unset (rather than an accidental
+      // kill-switch), so auto-discovery still runs; use --no-rc to disable run command files entirely.
       final var files = rcFiles.split(",");
       return asArgumentFiles(readable(Arrays.stream(files).map(String::trim).map(baseDirectory::resolve)));
     }
     // Files discovered implicitly in the working directory are untrusted input: a run command file
     // can run arbitrary commands on the host when ilo expands option values, so it is only loaded
-    // once the trust gate has confirmed it.
+    // once the trust gate has confirmed it. The gate covers the argument files it references as well,
+    // because picocli expands those recursively.
     return asArgumentFiles(readable(Stream.of(".ilo/ilo.rc", ".ilo.rc").map(baseDirectory::resolve))
         .filter(trustGate));
   }
