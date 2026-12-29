@@ -4,6 +4,8 @@
  */
 package wtf.metio.ilo.devcontainer;
 
+import wtf.metio.ilo.utils.Strings;
+
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -51,11 +53,14 @@ final class DevcontainerVariables {
   }
 
   /**
+   * Substitutes a list of values. An entry that is blank afterwards, such as an unset localEnv variable, is
+   * left out: it would give the runtime a flag without its value.
+   *
    * @param values The values to substitute, or null.
    * @return The substituted values, empty for null.
    */
   List<String> substitute(final List<String> values) {
-    return Stream.ofNullable(values).flatMap(List::stream).map(this::substitute).toList();
+    return Stream.ofNullable(values).flatMap(List::stream).map(this::substitute).filter(Strings::isNotBlank).toList();
   }
 
   private String resolve(final MatchResult match) {

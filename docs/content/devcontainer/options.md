@@ -52,7 +52,7 @@ Values in a `devcontainer.json` reach the container as written. `ilo` substitute
 
 | Variable | Value |
 | --- | --- |
-| `${localEnv:NAME}` | the environment variable `NAME` of your host, or nothing when it is not set |
+| `${localEnv:NAME}` | the environment variable `NAME` of your host, or nothing when it is not set; a list entry left empty this way is dropped |
 | `${localEnv:NAME:default}` | the same, with `default` when `NAME` is not set |
 | `${localWorkspaceFolder}` | the absolute path of the directory you run `ilo` in |
 | `${localWorkspaceFolderBasename}` | the name of that directory |
@@ -200,7 +200,7 @@ $ ilo devcontainer
 
 By default, every `--execute-…-command` flag is enabled, so all lifecycle commands present in your `devcontainer.json` run.
 
-`initializeCommand` is the only command a `devcontainer.json` can run on your host, so `--no-execute-initialize-command` runs none of its commands there.
+`initializeCommand` is the only command of a `devcontainer.json` that `ilo` itself runs on your host, and `--no-execute-initialize-command` skips it. The flag does not make an untrusted `devcontainer.json` safe to open: `runArgs`, `build.options` and the files named by `dockerComposeFile` are handed to your container runtime, which has features of its own that can run programs on your host or give the container access to it.
 
 ## `--compose-runtime` / `-C`
 

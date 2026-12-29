@@ -776,6 +776,47 @@ class DevcontainerOptionsMapperTest {
     }
 
     @Test
+    @DisplayName("drop a port that substitutes to nothing")
+    void shouldDropBlankPorts() {
+      final var json = DevcontainerBuilder.builder()
+          .forwardPorts(List.of("${localEnv:UNSET}", "8080"))
+          .appPort(List.of("${localEnv:UNSET}"))
+          .create();
+      assertIterableEquals(List.of("8080:8080"), shellOptions(new DevcontainerOptions(), json).ports);
+    }
+
+    @Test
+    @DisplayName("drop a mount that substitutes to nothing, with a warning")
+    void shouldDropBlankMount(final SystemErr systemErr) {
+      final var json = DevcontainerBuilder.builder()
+          .mounts(List.of(new Mount("${localEnv:UNSET}", null)))
+          .create();
+
+      final var options = shellOptions(new DevcontainerOptions(), json);
+
+      assertAll(
+          () -> assertIterableEquals(List.of(), options.runtimeRunOptions),
+          () -> assertTrue(systemErr.getText().contains("mount entry"), systemErr.getText()));
+    }
+
+    @Test
+    @DisplayName("leave no flag without its value when an entry substitutes to nothing")
+    void shouldDropFlagsOfBlankEntries() {
+      final var unset = List.of("${localEnv:UNSET}");
+      final var json = DevcontainerBuilder.builder()
+          .build(BuildBuilder.builder().cacheFrom(unset).target("${localEnv:UNSET}").create())
+          .capAdd(unset)
+          .securityOpt(unset)
+          .create();
+
+      final var options = shellOptions(new DevcontainerOptions(), json);
+
+      assertAll(
+          () -> assertIterableEquals(List.of(), options.runtimeRunOptions),
+          () -> assertIterableEquals(List.of(), options.runtimeBuildOptions));
+    }
+
+    @Test
     @DisplayName("are substituted on the compose path, with the file resolved afterwards")
     void shouldSubstituteCompose() {
       final var json = DevcontainerBuilder.builder()

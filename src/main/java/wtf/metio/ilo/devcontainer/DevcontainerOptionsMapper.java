@@ -136,15 +136,13 @@ final class DevcontainerOptionsMapper {
   }
 
   private static String asMount(final Mount mount, final DevcontainerVariables variables) {
-    if (Strings.isNotBlank(mount.string())) {
-      return variables.substitute(mount.string());
-    }
-    final var spec = Optional.ofNullable(mount.object())
-        .map(object -> asMountSpec(object, variables))
+    final var spec = Optional.ofNullable(variables.substitute(mount.string()))
+        .filter(Strings::isNotBlank)
+        .or(() -> Optional.ofNullable(mount.object()).map(object -> asMountSpec(object, variables)))
         .filter(Strings::isNotBlank)
         .orElse(null);
     if (Objects.isNull(spec)) {
-      System.err.println("ilo ignores a devcontainer.json mount entry with no type, source, or target.");
+      System.err.println("ilo ignores a devcontainer.json mount entry that is blank or has no type, source, or target.");
     }
     return spec;
   }
