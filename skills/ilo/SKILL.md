@@ -219,6 +219,9 @@ differences from the `ilo shell` setup:
   non-interactive one-offs (CI, automation), keep an `ilo shell` rc; drive automated
   setup through `postCreateCommand` instead.
 - ilo searches `.devcontainer/devcontainer.json` then `.devcontainer.json`.
+- Values in `devcontainer.json` are **literal**: `$VAR`, `$(cmd)` and `~` are not expanded on
+  the host. Use `${localEnv:VAR}` (or `${localEnv:VAR:default}`) and
+  `${localWorkspaceFolder}` to reach the host.
 
 ### Alternative: a committed `devfile.yaml`
 

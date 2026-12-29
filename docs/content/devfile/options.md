@@ -13,6 +13,8 @@ tags:
 
 The `ilo devfile` command can be configured with the following command line options. From your terminal, use `ilo devfile --help` to get a list of all options, and their default values.
 
+Values in a `devfile.yaml` reach the container as written: shell syntax such as `$NAME`, `$(command)` or `~` in them is not expanded on your host. Only the values of the `--runtime-*-option` options and of `--runtime-option` on the command line are expanded by your host shell.
+
 ## `--component`
 
 The `--component` option can be used to tell `ilo` which devfile component to use. At the moment only `container` and `image` components are supported.
