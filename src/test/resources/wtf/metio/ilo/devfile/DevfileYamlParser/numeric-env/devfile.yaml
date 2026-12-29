@@ -1,0 +1,12 @@
+schemaVersion: 2.2.0
+metadata:
+  name: devfile-numeric-env
+components:
+  - name: maven
+    container:
+      image: eclipse/maven-jdk8:latest
+      env:
+        - name: PORT
+          value: 8080
+        - name: DEBUG
+          value: true

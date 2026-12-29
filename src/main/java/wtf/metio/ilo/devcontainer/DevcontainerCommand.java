@@ -5,6 +5,8 @@
 package wtf.metio.ilo.devcontainer;
 
 import picocli.CommandLine;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.exc.JacksonIOException;
 import wtf.metio.devcontainer.Command;
 import wtf.metio.devcontainer.Devcontainer;
 import wtf.metio.ilo.cli.ContainerNaming;
@@ -12,6 +14,7 @@ import wtf.metio.ilo.cli.Executables;
 import wtf.metio.ilo.cli.SessionLifecycle;
 import wtf.metio.ilo.compose.ComposeCommand;
 import wtf.metio.ilo.errors.DevcontainerJsonMissingException;
+import wtf.metio.ilo.errors.JsonParsingException;
 import wtf.metio.ilo.errors.RuntimeIOException;
 import wtf.metio.ilo.os.OSSupport;
 import wtf.metio.ilo.shell.ShellCLI;
@@ -61,7 +64,7 @@ public final class DevcontainerCommand implements Callable<Integer> {
     final var currentDir = Paths.get(System.getProperty("user.dir"));
     final var json = Streams.findFirst(currentDir, options.locations)
         .orElseThrow(DevcontainerJsonMissingException::new);
-    final var devcontainer = Devcontainer.parse(json);
+    final var devcontainer = parse(json);
     warnAboutUnsupportedFields(devcontainer);
 
     if (options.executeInitializeCommand && Objects.nonNull(devcontainer.initializeCommand())) {
@@ -108,6 +111,17 @@ public final class DevcontainerCommand implements Callable<Integer> {
     System.err.println("ilo: this devcontainer.json declares neither an image, a build.dockerfile, nor a "
         + "dockerComposeFile, so there is nothing for ilo to open.");
     return CommandLine.ExitCode.USAGE;
+  }
+
+  // visible for testing
+  static Devcontainer parse(final Path json) {
+    try {
+      return Devcontainer.parse(json);
+    } catch (final JacksonIOException exception) {
+      throw new RuntimeIOException(exception.getCause());
+    } catch (final JacksonException exception) {
+      throw new JsonParsingException(exception);
+    }
   }
 
   // The shell path handles a devcontainer described by an explicit image or by a Dockerfile build; a
