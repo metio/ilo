@@ -6,6 +6,8 @@ package wtf.metio.ilo.cli;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -17,6 +19,9 @@ import uk.org.webcompere.systemstubs.stream.SystemErr;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -94,7 +99,7 @@ class RcTrustGateTest {
   @DisplayName("notice for a new file explains it is untrusted")
   void noticeForNewFile(@TempDir final Path directory) throws IOException {
     final var rc = Files.writeString(directory.resolve(".ilo.rc"), "shell\n");
-    final var notice = RcTrustGate.notice(rc, false);
+    final var notice = RcTrustGate.notice(RcClosure.of(rc), false);
     assertTrue(notice.contains("untrusted run command file"), notice);
     assertFalse(notice.contains("has changed"), notice);
   }
@@ -103,8 +108,37 @@ class RcTrustGateTest {
   @DisplayName("notice for a changed file explains the re-trust")
   void noticeForChangedFile(@TempDir final Path directory) throws IOException {
     final var rc = Files.writeString(directory.resolve(".ilo.rc"), "shell\n");
-    final var notice = RcTrustGate.notice(rc, true);
+    final var notice = RcTrustGate.notice(RcClosure.of(rc), true);
     assertTrue(notice.contains("has changed since you trusted it"), notice);
+  }
+
+  @Test
+  @DisplayName("notice names the referenced argument files")
+  void noticeNamesReferences(@TempDir final Path directory) throws IOException {
+    final var file = Files.writeString(directory.resolve("file"), "shell\n").toAbsolutePath();
+    final var missing = directory.resolve("missing").toAbsolutePath();
+    final var folder = Files.createDirectory(directory.resolve("folder")).toAbsolutePath();
+    final var rc = Files.writeString(directory.resolve(".ilo.rc"),
+        "@" + file + "\n@" + missing + "\n@" + folder + "\n");
+
+    assertEquals(List.of(
+        "ilo found an untrusted run command file: " + rc.toAbsolutePath(),
+        "Loading it lets it run arbitrary commands on your machine.",
+        "It also loads these argument files, and trusting covers them too:",
+        "  " + file,
+        "  " + missing + " (missing)",
+        "  " + folder + " (directory)"), RcTrustGate.notice(RcClosure.of(rc), false).lines().toList());
+  }
+
+  @Test
+  @DisplayName("notice for a file without references has two lines")
+  void noticeWithoutReferences(@TempDir final Path directory) throws IOException {
+    final var rc = Files.writeString(directory.resolve(".ilo.rc"), "shell\n");
+
+    assertEquals(List.of(
+        "ilo: the run command file " + rc.toAbsolutePath() + " has changed since you trusted it.",
+        "Re-trusting it lets the new content run arbitrary commands on your machine."),
+        RcTrustGate.notice(RcClosure.of(rc), true).lines().toList());
   }
 
   @Test
@@ -115,8 +149,77 @@ class RcTrustGateTest {
     assertFalse(Terminal.isInteractive(), "test JVM must not be treated as interactive");
     final var rc = Files.writeString(directory.resolve(".ilo.rc"), "shell\n");
 
-    assertFalse(RcTrustGate.askOnConsole(rc, false));
+    assertFalse(RcTrustGate.askOnConsole(RcClosure.of(rc), false));
     assertTrue(systemErr.getText().contains("non-interactive"));
+  }
+
+  @Test
+  @DisplayName("prompts again when a referenced argument file changes")
+  void promptsAgainWhenReferencedFileChanges(@TempDir final Path directory) throws IOException {
+    final var other = Files.writeString(directory.resolve("other"), "--hostname=a\n");
+    final var rc = Files.writeString(directory.resolve(".ilo.rc"), "@" + other.toAbsolutePath() + "\n");
+    final var store = directory.resolve("trusted-rc");
+    final var changedFlags = new ArrayList<Boolean>();
+    final RcTrustGate.TrustPrompt prompt = (_, changed) -> changedFlags.add(changed);
+
+    assertTrue(new RcTrustGate(store, prompt).test(rc));
+    Files.writeString(other, "--hostname=$(touch x)\n");
+    assertTrue(new RcTrustGate(store, prompt).test(rc));
+
+    assertEquals(List.of(false, true), changedFlags);
+  }
+
+  @Test
+  @DisplayName("prompts again when a missing referenced argument file appears")
+  void promptsAgainWhenMissingReferenceAppears(@TempDir final Path directory) throws IOException {
+    final var missing = directory.resolve("missing").toAbsolutePath();
+    final var rc = Files.writeString(directory.resolve(".ilo.rc"), "@" + missing + "\n");
+    final var store = directory.resolve("trusted-rc");
+    final var changedFlags = new ArrayList<Boolean>();
+    final RcTrustGate.TrustPrompt prompt = (_, changed) -> changedFlags.add(changed);
+
+    assertTrue(new RcTrustGate(store, prompt).test(rc));
+    Files.writeString(missing, "--hostname=$(touch x)\n");
+    assertTrue(new RcTrustGate(store, prompt).test(rc));
+
+    assertEquals(List.of(false, true), changedFlags);
+  }
+
+  @Test
+  @EnabledOnOs({OS.LINUX, OS.MAC})
+  @DisplayName("refuses a path whose line feed would forge an entry for another file")
+  void refusesForgedEntry(@TempDir final Path directory) throws IOException {
+    final var other = Files.writeString(directory.resolve("other.rc"), "shell\n");
+    final var rc = Path.of(directory.toAbsolutePath() + "/x\n" + RcTrust.entry(other));
+    Files.createDirectories(rc.getParent());
+    Files.writeString(rc, "shell\n");
+    final var store = directory.resolve("trusted-rc");
+    final var asked = new AtomicBoolean();
+
+    final var loaded = new RcTrustGate(store, (_, _) -> {
+      asked.set(true);
+      return true;
+    }).test(rc);
+
+    assertAll(
+        () -> assertFalse(asked.get(), "prompt must not be invoked"),
+        () -> assertFalse(loaded, "file must not be loaded"),
+        () -> assertFalse(RcTrust.isTrusted(store, other), "other file must not become trusted"),
+        () -> assertFalse(Files.exists(store), "nothing must be stored"));
+  }
+
+  @Test
+  @EnabledOnOs({OS.LINUX, OS.MAC})
+  @DisplayName("prints a refused path without its control characters")
+  void printsRefusedPathEscaped(@TempDir final Path directory, final SystemErr systemErr) throws IOException {
+    final var parent = Files.createDirectory(directory.resolve("x\u001b[2J"));
+    final var rc = Files.writeString(parent.resolve(".ilo.rc"), "shell\n");
+
+    assertFalse(new RcTrustGate(directory.resolve("trusted-rc"), (_, _) -> true).test(rc));
+    assertAll(
+        () -> assertTrue(systemErr.getText().contains("ilo: refusing to load run command file "), systemErr.getText()),
+        () -> assertTrue(systemErr.getText().contains("x\\u001b[2J"), systemErr.getText()),
+        () -> assertFalse(systemErr.getText().contains("\u001b"), "raw escape character must not be printed"));
   }
 
 }

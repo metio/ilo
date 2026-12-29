@@ -69,6 +69,24 @@ class IloTest {
     assertArrayEquals(new String[]{"shell", "--debug"}, Ilo.allArguments(new String[]{"shell", "--debug"}));
   }
 
+  @Test
+  @EnabledOnOs({OS.LINUX, OS.MAC})
+  @DisplayName("skips a trusted .rc file once an argument file it references changes")
+  void skipsRunCommandsWithChangedReference(
+      @TempDir final Path trustStore,
+      @TempDir final Path directory,
+      final SystemProperties properties,
+      final EnvironmentVariables environment) throws IOException {
+    final var other = Files.writeString(directory.resolve("other"), "--hostname=a\n");
+    final var rc = Files.writeString(directory.resolve(".ilo.rc"), "@" + other.toAbsolutePath() + "\n");
+    trust(environment, trustStore, rc);
+    properties.set("user.dir", directory.toString());
+    assertEquals(1, Ilo.runCommands(new String[]{}).count());
+
+    Files.writeString(other, "--hostname=$(touch x)\n");
+    assertEquals(0, Ilo.runCommands(new String[]{}).count());
+  }
+
   private static void trust(
       final EnvironmentVariables environment,
       final Path trustStore,

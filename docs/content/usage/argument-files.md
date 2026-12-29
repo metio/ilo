@@ -120,8 +120,8 @@ Trust and load this file from now on? [y/N]
 Answering yes records the file in the trust store and loads it; from then on it
 loads without asking. Trust is bound to the file's absolute path and a hash of
 its content, so moving the file or changing its content asks again. When a file
-you trusted before has changed, the prompt says so, so you know why you are being
-asked again:
+you trusted before has changed, or a file it references has, the prompt says so,
+so you know why you are being asked again:
 
 ```console
 $ ilo shell
@@ -130,9 +130,36 @@ Re-trusting it lets the new content run arbitrary commands on your machine.
 Trust and load this file from now on? [y/N]
 ```
 
+An `.rc` file can pull in other argument files with `@file`, and those can
+reference further ones. Trust covers all of them, and the prompt lists them:
+
+```console
+$ ilo shell
+ilo found an untrusted run command file: /path/to/project/.ilo.rc
+Loading it lets it run arbitrary commands on your machine.
+It also loads these argument files, and trusting covers them too:
+  /path/to/project/dev/env
+  /path/to/project/dev/local (missing)
+Trust and load this file from now on? [y/N]
+```
+
+Changing any of these files asks again. A referenced file that is missing when you
+trust the `.rc` file is remembered as missing, so creating it later asks again as
+well. A relative reference is resolved against the current directory, not against
+the directory of the file that contains it. Write each reference on a line of its
+own: `ilo` also treats a whole line that starts with `@` as a file name, so
+`@dev/env shell` lists both `dev/env` and `dev/env shell`. An `.rc` file that
+references other files and was trusted by a version of `ilo` that did not track
+them is asked about once more.
+
+`ilo` refuses to load an `.rc` file without asking when its path or the path of a
+referenced file contains a control character such as a line break or a tab, or when
+it references a device or a pipe, whose content cannot be checked.
+
 In a non-interactive session (for example CI) an untrusted file is **not** loaded.
 
 The trust store lives at `$XDG_CONFIG_HOME/ilo/trusted-rc` (or
 `~/.config/ilo/trusted-rc`); set the `ILO_TRUST_FILE` environment variable to use
 a different location. Files you point to explicitly with `ILO_RC` are treated as
-your own choice and are loaded without a trust prompt.
+your own choice and are loaded without a trust prompt, together with the files they
+reference.
