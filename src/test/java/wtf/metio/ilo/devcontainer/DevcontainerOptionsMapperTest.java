@@ -7,7 +7,10 @@ package wtf.metio.ilo.devcontainer;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 import uk.org.webcompere.systemstubs.jupiter.SystemStubsExtension;
 import uk.org.webcompere.systemstubs.stream.SystemErr;
 import wtf.metio.devcontainer.BuildBuilder;
@@ -18,9 +21,11 @@ import wtf.metio.devcontainer.MountObject;
 import wtf.metio.devcontainer.MountType;
 import wtf.metio.devcontainer.ShutdownAction;
 import wtf.metio.devcontainer.UserEnvProbe;
+import wtf.metio.ilo.shell.Podman;
 import wtf.metio.ilo.shell.ShellOptions;
 import wtf.metio.ilo.shell.ShellVolumeBehavior;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.HashMap;
@@ -570,6 +575,41 @@ class DevcontainerOptionsMapperTest {
       final var json = DevcontainerBuilder.builder().runServices(List.of("db", "cache")).create();
       assertIterableEquals(List.of("db", "cache"),
           composeOptions(new DevcontainerOptions(), json, Paths.get(".")).runServices);
+    }
+
+  }
+
+  @Nested
+  @DisplayName("host shell")
+  @EnabledOnOs({OS.LINUX, OS.MAC})
+  class HostShell {
+
+    @TempDir
+    private Path directory;
+
+    @Test
+    @DisplayName("containerEnv reaches the container literally and runs nothing on the host")
+    void shouldKeepContainerEnvLiteral() {
+      final var json = DevcontainerBuilder.builder().image("example:1").containerEnv(Map.of("X", command())).create();
+
+      final var arguments = new Podman().createArguments(shellOptions(new DevcontainerOptions(), json), "name");
+
+      assertLiteral(arguments, "X=" + command());
+    }
+
+    private Path marker() {
+      return directory.resolve("marker");
+    }
+
+    // Leaves the marker behind when a host shell evaluates it.
+    private String command() {
+      return "$(touch " + marker() + ")";
+    }
+
+    private void assertLiteral(final List<String> arguments, final String... values) {
+      assertAll(
+          () -> assertTrue(arguments.containsAll(List.of(values)), arguments::toString),
+          () -> assertFalse(Files.exists(marker()), "a value of the file ran on the host"));
     }
 
   }
