@@ -7,8 +7,12 @@ package wtf.metio.ilo.devcontainer;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 import uk.org.webcompere.systemstubs.jupiter.SystemStubsExtension;
+import uk.org.webcompere.systemstubs.properties.SystemProperties;
 import uk.org.webcompere.systemstubs.stream.SystemErr;
 import wtf.metio.devcontainer.BuildBuilder;
 import wtf.metio.devcontainer.Devcontainer;
@@ -18,9 +22,13 @@ import wtf.metio.devcontainer.MountObject;
 import wtf.metio.devcontainer.MountType;
 import wtf.metio.devcontainer.ShutdownAction;
 import wtf.metio.devcontainer.UserEnvProbe;
+import wtf.metio.ilo.compose.ComposeOptions;
+import wtf.metio.ilo.compose.ComposeRuntime;
+import wtf.metio.ilo.shell.Podman;
 import wtf.metio.ilo.shell.ShellOptions;
 import wtf.metio.ilo.shell.ShellVolumeBehavior;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.HashMap;
@@ -28,7 +36,6 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static wtf.metio.ilo.devcontainer.DevcontainerOptionsMapper.composeOptions;
 
 @DisplayName("DevcontainerOptionsMapper")
 @ExtendWith(SystemStubsExtension.class)
@@ -38,10 +45,16 @@ class DevcontainerOptionsMapperTest {
   // build.context resolution has a deterministic, absolute base directory regardless of the test's CWD.
   private static final Path DEVCONTAINER_JSON = Paths.get("/project/.devcontainer/devcontainer.json");
 
-  // Maps with the fixed json location; shadows the former static import so existing call sites are
-  // unchanged.
+  private static final Path WORKSPACE = Paths.get("/project").toAbsolutePath();
+
+  private static final DevcontainerVariables VARIABLES = new DevcontainerVariables(Map.of("TAG", "1.2"), WORKSPACE);
+
   private static ShellOptions shellOptions(final DevcontainerOptions options, final Devcontainer devcontainer) {
-    return DevcontainerOptionsMapper.shellOptions(options, devcontainer, DEVCONTAINER_JSON);
+    return DevcontainerOptionsMapper.shellOptions(options, devcontainer, DEVCONTAINER_JSON, VARIABLES);
+  }
+
+  private static ComposeOptions composeOptions(final DevcontainerOptions options, final Devcontainer devcontainer, final Path json) {
+    return DevcontainerOptionsMapper.composeOptions(options, devcontainer, json, VARIABLES);
   }
 
   @Nested
@@ -570,6 +583,255 @@ class DevcontainerOptionsMapperTest {
       final var json = DevcontainerBuilder.builder().runServices(List.of("db", "cache")).create();
       assertIterableEquals(List.of("db", "cache"),
           composeOptions(new DevcontainerOptions(), json, Paths.get(".")).runServices);
+    }
+
+  }
+
+  @Nested
+  @DisplayName("host shell")
+  @EnabledOnOs({OS.LINUX, OS.MAC})
+  class HostShell {
+
+    @TempDir
+    private Path directory;
+
+    @Test
+    @DisplayName("containerEnv reaches the container literally and runs nothing on the host")
+    void shouldKeepContainerEnvLiteral() {
+      final var json = DevcontainerBuilder.builder().image("example:1").containerEnv(Map.of("X", command())).create();
+
+      final var arguments = new Podman().createArguments(shellOptions(new DevcontainerOptions(), json), "name");
+
+      assertLiteral(arguments, "X=" + command());
+    }
+
+    @Test
+    @DisplayName("remoteEnv reaches the shell and the lifecycle commands literally")
+    void shouldKeepRemoteEnvLiteral() {
+      final var json = DevcontainerBuilder.builder().image("example:1").remoteEnv(Map.of("X", command())).create();
+      final var options = shellOptions(new DevcontainerOptions(), json);
+
+      assertLiteral(new Podman().attachArguments(options, "name"), "X=" + command());
+      assertLiteral(new Podman().execArguments(options, "name", List.of("true")), "X=" + command());
+    }
+
+    @Test
+    @DisplayName("runArgs, mounts and workspaceMount reach the runtime literally")
+    void shouldKeepRunOptionsLiteral() {
+      final var json = DevcontainerBuilder.builder()
+          .image("example:1")
+          .runArgs(List.of("--label=" + command()))
+          .mounts(List.of(new Mount("source=" + command(), null)))
+          .workspaceMount("target=" + command())
+          .create();
+
+      final var arguments = new Podman().createArguments(shellOptions(new DevcontainerOptions(), json), "name");
+
+      assertLiteral(arguments, "--label=" + command(), "source=" + command(), "target=" + command());
+    }
+
+    @Test
+    @DisplayName("build args and options reach the build literally")
+    void shouldKeepBuildOptionsLiteral() {
+      final var build = BuildBuilder.builder()
+          .dockerfile("Dockerfile")
+          .args(Map.of("A", command()))
+          .options(List.of("--label=" + command()))
+          .create();
+      final var json = DevcontainerBuilder.builder().image("example:1").build(build).create();
+
+      final var arguments = new Podman().buildArguments(shellOptions(new DevcontainerOptions(), json));
+
+      assertLiteral(arguments, "A=" + command(), "--label=" + command());
+    }
+
+    @Test
+    @DisplayName("the image reaches the pull literally")
+    void shouldKeepImageLiteral() {
+      final var options = new DevcontainerOptions();
+      options.pull = true;
+      final var json = DevcontainerBuilder.builder().image("example:" + command()).create();
+
+      assertLiteral(new Podman().pullArguments(shellOptions(options, json)), "example:" + command());
+    }
+
+    @Test
+    @DisplayName("dockerComposeFile, service and runServices reach the compose runtime literally")
+    void shouldKeepComposeValuesLiteral() {
+      final var json = DevcontainerBuilder.builder()
+          .dockerComposeFile(List.of(command() + ".yml"))
+          .service("app" + command())
+          .runServices(List.of("db" + command()))
+          .create();
+      final var options = composeOptions(new DevcontainerOptions(), json, DEVCONTAINER_JSON);
+      final var file = DEVCONTAINER_JSON.getParent().resolve(command() + ".yml").toString();
+      final var tool = ComposeRuntime.DOCKER_COMPOSE.cli();
+
+      assertLiteral(tool.createArguments(options, "name"), file, "app" + command(), "db" + command());
+      assertLiteral(tool.attachArguments(options, "name"), file, "app" + command());
+    }
+
+    @Test
+    @DisplayName("--shell from the command line is expanded for both kinds of session")
+    void shouldExpandShellOption(final SystemProperties properties) {
+      properties.set("user.home", "/home/user");
+      final var options = new DevcontainerOptions();
+      options.shell = "~/bin/zsh";
+      final var json = DevcontainerBuilder.builder().image("example:1").service("app").create();
+
+      assertAll(
+          () -> assertEquals("/home/user/bin/zsh",
+              new Podman().attachArguments(shellOptions(options, json), "name").getLast()),
+          () -> assertEquals("/home/user/bin/zsh", ComposeRuntime.DOCKER_COMPOSE.cli()
+              .attachArguments(composeOptions(options, json, DEVCONTAINER_JSON), "name").getLast()));
+    }
+
+    private Path marker() {
+      return directory.resolve("marker");
+    }
+
+    // Leaves the marker behind when a host shell evaluates it.
+    private String command() {
+      return "$(touch " + marker() + ")";
+    }
+
+    private void assertLiteral(final List<String> arguments, final String... values) {
+      assertAll(
+          () -> assertTrue(arguments.containsAll(List.of(values)), arguments::toString),
+          () -> assertFalse(Files.exists(marker()), "a value of the file ran on the host"));
+    }
+
+  }
+
+  @Nested
+  @DisplayName("devcontainer variables")
+  class Variables {
+
+    @Test
+    @DisplayName("are substituted in the workspace fields")
+    void shouldSubstituteWorkspace() {
+      final var json = DevcontainerBuilder.builder()
+          .workspaceMount("source=${localWorkspaceFolder},target=/w,type=bind")
+          .workspaceFolder("/workspaces/${localWorkspaceFolderBasename}")
+          .create();
+
+      final var options = shellOptions(new DevcontainerOptions(), json);
+
+      assertAll(
+          () -> assertEquals("source=" + WORKSPACE + ",target=/w,type=bind", options.workspaceMount),
+          () -> assertEquals("/workspaces/project", options.workingDir));
+    }
+
+    @Test
+    @DisplayName("are substituted in the build before its paths are resolved")
+    void shouldSubstituteBuild() {
+      final var build = BuildBuilder.builder()
+          .dockerfile("${localEnv:DF:Containerfile}")
+          .context("${localEnv:CONTEXT:sub}")
+          .args(Map.of("A", "${localEnv:TAG}"))
+          .target("t${localEnv:TAG}")
+          .cacheFrom(List.of("cache:${localEnv:TAG}"))
+          .options(List.of("--label=${localEnv:TAG}"))
+          .create();
+      final var base = DEVCONTAINER_JSON.toAbsolutePath().getParent();
+
+      final var options = shellOptions(new DevcontainerOptions(), DevcontainerBuilder.builder().build(build).create());
+
+      assertAll(
+          () -> assertEquals(base.resolve("Containerfile").toString(), options.containerfile),
+          () -> assertEquals(base.resolve("sub").toString(), options.context),
+          () -> assertIterableEquals(List.of("--build-arg", "A=1.2", "--target", "t1.2", "--cache-from", "cache:1.2",
+              "--label=1.2"), options.runtimeBuildOptions));
+    }
+
+    @Test
+    @DisplayName("are substituted in the image, environment, ports, user and run options")
+    void shouldSubstituteRunConfiguration() {
+      final var json = DevcontainerBuilder.builder()
+          .image("example:${localEnv:TAG}")
+          .containerEnv(Map.of("C", "${localEnv:TAG}"))
+          .remoteEnv(Map.of("R", "${localEnv:TAG}"))
+          .forwardPorts(List.of("${localEnv:PORT:8080}"))
+          .appPort(List.of("${localEnv:PORT:9090}:90"))
+          .remoteUser("${localEnv:NAME:node}")
+          .runArgs(List.of("--label=${localEnv:TAG}"))
+          .capAdd(List.of("${localEnv:CAP:SYS_PTRACE}"))
+          .securityOpt(List.of("${localEnv:OPT:label=disable}"))
+          .mounts(List.of(
+              new Mount("source=${localEnv:TAG},target=/a", null),
+              new Mount(null, new MountObject(MountType.volume, "v${localEnv:TAG}", "/b${localEnv:TAG}"))))
+          .create();
+
+      final var options = shellOptions(new DevcontainerOptions(), json);
+
+      assertAll(
+          () -> assertEquals("example:1.2", options.image),
+          () -> assertIterableEquals(List.of("C=1.2"), options.variables),
+          () -> assertIterableEquals(List.of("R=1.2"), options.remoteVariables),
+          () -> assertIterableEquals(List.of("8080:8080", "9090:90"), options.ports),
+          () -> assertEquals("node", options.remoteUser),
+          () -> assertIterableEquals(List.of("--label=1.2", "--cap-add", "SYS_PTRACE", "--security-opt", "label=disable",
+              "--mount", "source=1.2,target=/a", "--mount", "type=volume,source=v1.2,target=/b1.2"),
+              options.runtimeRunOptions));
+    }
+
+    @Test
+    @DisplayName("drop a port that substitutes to nothing")
+    void shouldDropBlankPorts() {
+      final var json = DevcontainerBuilder.builder()
+          .forwardPorts(List.of("${localEnv:UNSET}", "8080"))
+          .appPort(List.of("${localEnv:UNSET}"))
+          .create();
+      assertIterableEquals(List.of("8080:8080"), shellOptions(new DevcontainerOptions(), json).ports);
+    }
+
+    @Test
+    @DisplayName("drop a mount that substitutes to nothing, with a warning")
+    void shouldDropBlankMount(final SystemErr systemErr) {
+      final var json = DevcontainerBuilder.builder()
+          .mounts(List.of(new Mount("${localEnv:UNSET}", null)))
+          .create();
+
+      final var options = shellOptions(new DevcontainerOptions(), json);
+
+      assertAll(
+          () -> assertIterableEquals(List.of(), options.runtimeRunOptions),
+          () -> assertTrue(systemErr.getText().contains("mount entry"), systemErr.getText()));
+    }
+
+    @Test
+    @DisplayName("leave no flag without its value when an entry substitutes to nothing")
+    void shouldDropFlagsOfBlankEntries() {
+      final var unset = List.of("${localEnv:UNSET}");
+      final var json = DevcontainerBuilder.builder()
+          .build(BuildBuilder.builder().cacheFrom(unset).target("${localEnv:UNSET}").create())
+          .capAdd(unset)
+          .securityOpt(unset)
+          .create();
+
+      final var options = shellOptions(new DevcontainerOptions(), json);
+
+      assertAll(
+          () -> assertIterableEquals(List.of(), options.runtimeRunOptions),
+          () -> assertIterableEquals(List.of(), options.runtimeBuildOptions));
+    }
+
+    @Test
+    @DisplayName("are substituted on the compose path, with the file resolved afterwards")
+    void shouldSubstituteCompose() {
+      final var json = DevcontainerBuilder.builder()
+          .dockerComposeFile(List.of("compose-${localEnv:TAG}.yml"))
+          .service("app-${localEnv:TAG}")
+          .runServices(List.of("db-${localEnv:TAG}"))
+          .create();
+
+      final var options = composeOptions(new DevcontainerOptions(), json, DEVCONTAINER_JSON);
+
+      assertAll(
+          () -> assertIterableEquals(List.of(DEVCONTAINER_JSON.toAbsolutePath().getParent()
+              .resolve("compose-1.2.yml").toString()), options.file),
+          () -> assertEquals("app-1.2", options.service),
+          () -> assertIterableEquals(List.of("db-1.2"), options.runServices));
     }
 
   }

@@ -71,21 +71,28 @@ public final class DevcontainerCommand implements Callable<Integer> {
       }
     }
 
+    final var variables = new DevcontainerVariables(System.getenv(), currentDir);
     if (isComposeBased(devcontainer)) {
-      if (Strings.isBlank(devcontainer.service())) {
+      final var composeOptions = composeOptions(options, devcontainer, json, variables);
+      if (composeOptions.file.isEmpty()) {
+        return nothingToOpen();
+      }
+      if (Strings.isBlank(composeOptions.service)) {
         System.err.println("ilo: this compose-based devcontainer.json declares a dockerComposeFile but "
             + "no 'service' to attach to; add a \"service\" entry.");
         return CommandLine.ExitCode.USAGE;
       }
       final var command = new ComposeCommand();
-      command.options = composeOptions(options, devcontainer, json);
+      command.options = composeOptions;
       return command.call();
-    } else if (usesImageOrDockerfile(devcontainer)) {
+    }
+
+    final var shellOptions = shellOptions(options, devcontainer, json, variables);
+    if (usesImageOrDockerfile(shellOptions)) {
       final var command = new ShellCommand();
-      final var shellOptions = shellOptions(options, devcontainer, json);
       // A Dockerfile-only devcontainer declares no image name; give the build a stable tag to produce
       // and run from. An explicit image is kept as-is.
-      shellOptions.image = imageTag(devcontainer, json);
+      shellOptions.image = imageTag(shellOptions.image, json);
       // Fold the devcontainer.json into the container's identity so editing it — a lifecycle command,
       // a mount, anything — recreates the container on the next run and re-runs the creation lifecycle.
       shellOptions.identitySource(definition(json));
@@ -94,25 +101,29 @@ public final class DevcontainerCommand implements Callable<Integer> {
       return command.call();
     }
 
+    return nothingToOpen();
+  }
+
+  private static int nothingToOpen() {
     System.err.println("ilo: this devcontainer.json declares neither an image, a build.dockerfile, nor a "
         + "dockerComposeFile, so there is nothing for ilo to open.");
     return CommandLine.ExitCode.USAGE;
   }
 
   // The shell path handles a devcontainer described by an explicit image or by a Dockerfile build; a
-  // definition with neither (and no dockerComposeFile) is not something ilo can open.
+  // definition with neither (and no dockerComposeFile) is not something ilo can open. Decided on the
+  // mapped options, because a variable in either field may substitute to nothing.
   // visible for testing
-  static boolean usesImageOrDockerfile(final Devcontainer devcontainer) {
-    return Strings.isNotBlank(devcontainer.image())
-        || (Objects.nonNull(devcontainer.build()) && Strings.isNotBlank(devcontainer.build().dockerfile()));
+  static boolean usesImageOrDockerfile(final ShellOptions options) {
+    return Strings.isNotBlank(options.image) || Strings.isNotBlank(options.containerfile);
   }
 
   // The image to tag and run: the declared image when set, otherwise a stable synthetic tag derived
   // from the devcontainer.json's location so the same project reuses the same built image.
   // visible for testing
-  static String imageTag(final Devcontainer devcontainer, final Path json) {
-    return Strings.isNotBlank(devcontainer.image())
-        ? devcontainer.image()
+  static String imageTag(final String image, final Path json) {
+    return Strings.isNotBlank(image)
+        ? image
         : ContainerNaming.containerName("ilo-devcontainer", json.toString());
   }
 

@@ -6,6 +6,7 @@ package wtf.metio.ilo.compose;
 
 import picocli.CommandLine;
 import wtf.metio.ilo.model.Options;
+import wtf.metio.ilo.os.OSSupport;
 
 import java.util.List;
 
@@ -130,6 +131,19 @@ public final class ComposeOptions implements Options {
           + "the service name). When given, --shell is ignored."
   )
   public List<String> arguments;
+
+  // Whether option values are expanded by the host shell. A command that takes values from a project file
+  // resolves them itself and switches this off, so nothing in that file reaches a host shell. Not a
+  // command-line option.
+  private boolean hostExpansion = true;
+
+  public void hostExpansion(final boolean hostExpansion) {
+    this.hostExpansion = hostExpansion;
+  }
+
+  public OSSupport.Expander expander() {
+    return hostExpansion ? OSSupport.expander() : OSSupport.literal();
+  }
 
   @Override
   public boolean debug() {

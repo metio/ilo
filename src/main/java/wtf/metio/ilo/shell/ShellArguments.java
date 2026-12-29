@@ -29,7 +29,7 @@ final class ShellArguments {
 
   static List<String> build(final String name, final ShellOptions options) {
     if (Strings.isNotBlank(options.containerfile)) {
-      final var expand = OSSupport.expander();
+      final var expand = options.expander();
       return flatten(
           of(name),
           fromList(expand.expand(options.runtimeOptions)),
@@ -44,7 +44,7 @@ final class ShellArguments {
 
   static List<String> create(final String name, final ShellOptions options, final String containerName,
       final List<String> projectMount, final boolean supportsHostname) {
-    final var expand = OSSupport.expander();
+    final var expand = options.expander();
     final var currentDir = System.getProperty("user.dir");
     final var workingDir = Optional.ofNullable(options.workingDir)
         .filter(Strings::isNotBlank)
@@ -71,7 +71,8 @@ final class ShellArguments {
         maybe(supportsHostname && Strings.isNotBlank(hostname), "--hostname", hostname),
         withPrefix("--publish", expand.expand(options.ports)),
         withPrefix("--volume", missingVolumes.handleLocalDirectories(expand.expand(options.volumes))),
-        fromList(options.userMapping.createArguments(options.remoteUser, options.remoteUid, options.remoteGid, expand)),
+        // The host user is looked up on the host even when the option values are literal.
+        fromList(options.userMapping.createArguments(options.remoteUser, options.remoteUid, options.remoteGid, OSSupport.expander())),
         // With the override on, the keepalive replaces the image's entrypoint and command; with it
         // off, neither is set and the image's own long-running process keeps the container alive.
         maybe(options.overrideCommand, "--entrypoint", Keepalive.ENTRYPOINT),
@@ -80,7 +81,7 @@ final class ShellArguments {
   }
 
   static List<String> attach(final String name, final ShellOptions options, final String containerName) {
-    final var expand = OSSupport.expander();
+    final var expand = options.expander();
     final var shell = Strings.isNotBlank(options.shell) ? options.shell : "/bin/sh";
     // An explicit command is passed verbatim — not host-expanded — so any variables, globs or '$(...)'
     // in it resolve inside the container where they are meant to apply (matching the lifecycle exec
@@ -96,7 +97,7 @@ final class ShellArguments {
         // remoteEnv applies to processes the tool runs in the container — the interactive shell here —
         // so it is set on 'exec', not baked onto the container like --env.
         withPrefix(ENV, expand.expand(options.remoteVariables)),
-        fromList(options.userMapping.execArguments(options.remoteUser, expand)),
+        fromList(options.userMapping.execArguments(options.remoteUser, OSSupport.expander())),
         maybe(options.interactive, "--interactive"),
         // A pseudo-TTY is only allocated when ilo is attached to a real terminal; otherwise an
         // interactive attach in a non-interactive session (e.g. CI) would fail with "the input
@@ -108,7 +109,7 @@ final class ShellArguments {
 
   static List<String> exec(final String name, final ShellOptions options, final String containerName,
       final List<String> command) {
-    final var expand = OSSupport.expander();
+    final var expand = options.expander();
     return flatten(
         of(name),
         fromList(expand.expand(options.runtimeOptions)),

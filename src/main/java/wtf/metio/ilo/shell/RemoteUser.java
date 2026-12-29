@@ -40,9 +40,9 @@ final class RemoteUser {
       options.userMapping = RemoteUserMapping.NONE;
       return;
     }
-    // The image and Containerfile are probed and remapped as the runtime will see them, so a ${VAR} or
-    // $(cmd) in either is expanded once here, exactly as the pull, build and create arguments expand it.
-    final var expand = OSSupport.expander();
+    // The image and Containerfile are probed and remapped as the runtime will see them, so both go
+    // through the same expander the pull, build and create arguments use.
+    final var expand = options.expander();
     final var image = expand.expand(options.image);
     final var containerfile = expand.expand(options.containerfile);
     final var autoDetect = Strings.isBlank(options.remoteUser);
@@ -52,8 +52,10 @@ final class RemoteUser {
     options.remoteUser = remoteUser;
     options.userMapping = tool.remoteUserMapping(true, remoteUser, capture);
     if (options.userMapping == RemoteUserMapping.REMAP) {
+      // The host IDs always come from the host shell, whatever the options say about their own values.
+      final var host = OSSupport.expander();
       options.userMapping = prepareRemap(tool, options, image, containerfile, capture,
-          expand.expand("$(id -u)"), expand.expand("$(id -g)"));
+          host.expand("$(id -u)"), host.expand("$(id -g)"));
     } else if (autoDetect && remoteUser == null && options.userMapping == RemoteUserMapping.NONE
         && !imagePresent(tool, image, capture)) {
       // Auto-detection read no user, but only because the image is not available yet (a present root
@@ -119,7 +121,7 @@ final class RemoteUser {
     if (!creating || options.userMapping != RemoteUserMapping.KEEP_ID || !tool.supportsKeepIdUid()) {
       return;
     }
-    final var ids = capture.apply(userIds(tool, OSSupport.expander().expand(options.image), options.remoteUser));
+    final var ids = capture.apply(userIds(tool, options.expander().expand(options.image), options.remoteUser));
     options.remoteUid = RemoteUserImage.userId(ids, "uid");
     options.remoteGid = RemoteUserImage.userId(ids, "gid");
   }

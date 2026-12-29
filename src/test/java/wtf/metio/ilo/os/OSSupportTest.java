@@ -67,4 +67,13 @@ class OSSupportTest {
     assertNull(new OSSupport.Expander(new NoOpExpansion()).expand((String) null));
   }
 
+  @Test
+  @DisplayName("literal expander returns values verbatim")
+  void literalKeepsValues() {
+    final var expand = OSSupport.literal();
+
+    assertEquals("$HOME $(echo x) `echo x` ~", expand.expand("$HOME $(echo x) `echo x` ~"));
+    assertEquals(List.of("~/x", "$HOME"), expand.expand(List.of("~/x", "$HOME")));
+  }
+
 }

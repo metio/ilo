@@ -13,6 +13,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import picocli.CommandLine;
 import uk.org.webcompere.systemstubs.jupiter.SystemStubsExtension;
 import uk.org.webcompere.systemstubs.properties.SystemProperties;
@@ -68,12 +69,18 @@ class DevcontainerCommandTest {
     assertEquals(CommandLine.ExitCode.OK, devcontainer.runCommand(command, false));
   }
 
-  @Test
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "{}",
+      "{\"image\":\"${localEnv:ILO_TEST_UNSET}\"}",
+      "{\"build\":{\"dockerfile\":\"${localEnv:ILO_TEST_UNSET}\"}}",
+      "{\"dockerComposeFile\":[\"${localEnv:ILO_TEST_UNSET}\"],\"service\":\"app\"}"
+  })
   @ExtendWith(SystemStubsExtension.class)
-  @DisplayName("reports a clear message and USAGE when the devcontainer.json declares nothing to open")
-  void warnsWhenNothingToOpen(@TempDir final Path directory, final SystemProperties properties,
+  @DisplayName("reports a clear message and USAGE when the devcontainer.json leaves nothing to open")
+  void warnsWhenNothingToOpen(final String definition, @TempDir final Path directory, final SystemProperties properties,
       final SystemErr systemErr) throws Exception {
-    Files.writeString(directory.resolve("devcontainer.json"), "{}");
+    Files.writeString(directory.resolve("devcontainer.json"), definition);
     properties.set("user.dir", directory.toString());
     final var command = new DevcontainerCommand();
     command.options = new DevcontainerOptions();
@@ -341,28 +348,28 @@ class DevcontainerCommandTest {
   }
 
   @Test
-  void usesShellPathForAnImageDevcontainer() {
-    final var devcontainer = DevcontainerBuilder.builder().image("example:1").create();
-    assertTrue(DevcontainerCommand.usesImageOrDockerfile(devcontainer));
+  void usesShellPathForAnImage() {
+    final var options = new ShellOptions();
+    options.image = "example:1";
+    assertTrue(DevcontainerCommand.usesImageOrDockerfile(options));
   }
 
   @Test
-  void usesShellPathForADockerfileOnlyDevcontainer() {
-    final var devcontainer = DevcontainerBuilder.builder()
-        .build(BuildBuilder.builder().dockerfile("Dockerfile").create())
-        .create();
-    assertTrue(DevcontainerCommand.usesImageOrDockerfile(devcontainer));
+  void usesShellPathForADockerfileOnly() {
+    final var options = new ShellOptions();
+    options.containerfile = "Dockerfile";
+    assertTrue(DevcontainerCommand.usesImageOrDockerfile(options));
   }
 
   @Test
   void doesNotUseShellPathWithoutImageOrDockerfile() {
-    assertFalse(DevcontainerCommand.usesImageOrDockerfile(DevcontainerBuilder.builder().create()));
+    assertFalse(DevcontainerCommand.usesImageOrDockerfile(new ShellOptions()));
   }
 
   @Test
   void imageTagKeepsAnExplicitImage() {
     final var devcontainer = DevcontainerBuilder.builder().image("example:1").create();
-    assertEquals("example:1", DevcontainerCommand.imageTag(devcontainer, Paths.get("/p/.devcontainer/devcontainer.json")));
+    assertEquals("example:1", DevcontainerCommand.imageTag(devcontainer.image(), Paths.get("/p/.devcontainer/devcontainer.json")));
   }
 
   @Test
@@ -371,9 +378,9 @@ class DevcontainerCommandTest {
         .build(BuildBuilder.builder().dockerfile("Dockerfile").create())
         .create();
     final var json = Paths.get("/p/.devcontainer/devcontainer.json");
-    final var tag = DevcontainerCommand.imageTag(devcontainer, json);
+    final var tag = DevcontainerCommand.imageTag(devcontainer.image(), json);
     assertTrue(tag.startsWith("ilo-devcontainer-"), tag);
-    assertEquals(tag, DevcontainerCommand.imageTag(devcontainer, json), "tag must be stable for the same definition");
+    assertEquals(tag, DevcontainerCommand.imageTag(devcontainer.image(), json), "tag must be stable for the same definition");
   }
 
   @Test

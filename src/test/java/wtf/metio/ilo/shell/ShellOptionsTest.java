@@ -6,6 +6,8 @@ package wtf.metio.ilo.shell;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import picocli.CommandLine;
@@ -102,6 +104,17 @@ class ShellOptionsTest {
   void remoteUserSelectsUser() {
     final var command = CommandLine.populateCommand(new ShellCommand(), "--remote-user", "vscode", "image:test");
     assertEquals("vscode", command.options.remoteUser);
+  }
+
+  @Test
+  @EnabledOnOs({OS.LINUX, OS.MAC})
+  @DisplayName("expands on the host unless host expansion is switched off")
+  void expanderFollowsHostExpansion() {
+    final var options = new ShellOptions();
+    assertEquals("x", options.expander().expand("$(echo x)"));
+
+    options.hostExpansion(false);
+    assertEquals("$(echo x)", options.expander().expand("$(echo x)"));
   }
 
 }

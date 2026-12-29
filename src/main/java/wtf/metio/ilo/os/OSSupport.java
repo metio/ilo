@@ -32,6 +32,15 @@ public final class OSSupport {
     return new Expander(shellDetector.get());
   }
 
+  /**
+   * Creates an {@link Expander} that returns every value verbatim and never starts a host shell.
+   *
+   * @return An expander for values that must not be evaluated on the host.
+   */
+  public static Expander literal() {
+    return new Expander(new NoOpExpansion());
+  }
+
   static ParameterExpansion expansion() {
     return posixShell()
         .or(OSSupport::powerShell)

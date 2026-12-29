@@ -46,6 +46,26 @@ When one of these commands fails, `ilo` exits with its exit code and cleans up, 
 - **`postStartCommand`**: the container is stopped, even with `--keep-running`, unless another terminal is attached to it. With `--remove-image` the container and its image are removed instead. The next run starts the container and re-runs `postStartCommand`.
 - **`postAttachCommand`**: the session ends the way closing the shell does, so `--keep-running` keeps the container running and `--remove-image` removes it with its image.
 
+## Variables in devcontainer.json
+
+Values in a `devcontainer.json` reach the container as written. `ilo` substitutes these [variables of the specification](https://containers.dev/implementors/json_reference/#variables-in-devcontainerjson) on the host:
+
+| Variable | Value |
+| --- | --- |
+| `${localEnv:NAME}` | the environment variable `NAME` of your host, or nothing when it is not set; a list entry left empty this way is dropped |
+| `${localEnv:NAME:default}` | the same, with `default` when `NAME` is not set |
+| `${localWorkspaceFolder}` | the absolute path of the directory you run `ilo` in |
+| `${localWorkspaceFolderBasename}` | the name of that directory |
+
+```json
+{
+  "image": "docker.io/library/maven:latest",
+  "mounts": ["source=${localEnv:HOME}/.m2,target=/root/.m2,type=bind"]
+}
+```
+
+Shell syntax such as `$NAME`, `${NAME}`, `$(command)`, backticks and `~` is not expanded on your host. Write `${localEnv:HOME}` instead of `~` or `$HOME` for a path in your home directory. The variables `${containerEnv:NAME}`, `${containerWorkspaceFolder}`, `${containerWorkspaceFolderBasename}` and `${devcontainerId}` are not substituted. Lifecycle commands are passed to their shell unchanged, without any of these substitutions.
+
 ## Supported and unsupported
 
 `ilo` is a small wrapper around your container runtime, so it supports the parts of the specification that map onto running a container, and deliberately ignores the parts that belong to a full IDE integration.
@@ -179,6 +199,8 @@ $ ilo devcontainer
 ```
 
 By default, every `--execute-…-command` flag is enabled, so all lifecycle commands present in your `devcontainer.json` run.
+
+`initializeCommand` is the only command of a `devcontainer.json` that `ilo` itself runs on your host, and `--no-execute-initialize-command` skips it. The flag does not make an untrusted `devcontainer.json` safe to open: `runArgs`, `build.options` and the files named by `dockerComposeFile` are handed to your container runtime, which has features of its own that can run programs on your host or give the container access to it.
 
 ## `--compose-runtime` / `-C`
 

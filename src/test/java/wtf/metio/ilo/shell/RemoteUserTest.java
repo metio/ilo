@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -269,6 +270,51 @@ class RemoteUserTest {
     }, true);
     assertTrue(probes.getFirst().contains("node:20"), probes.toString());
     assertEquals("1000", options.remoteUid);
+  }
+
+  @Test
+  @EnabledOnOs({OS.LINUX, OS.MAC})
+  @DisplayName("looks up the host user for literal options")
+  void literalOptionsStillResolveHostUser() {
+    final var options = options(true, null, "image:test");
+    options.hostExpansion(false);
+    options.userMapping = RemoteUserMapping.HOST_USER;
+    final var create = String.join(" ", new Docker().createArguments(options, "name"));
+    final var attach = String.join(" ", new Docker().attachArguments(options, "name"));
+    assertTrue(create.matches(".* --user \\d+:\\d+ .*"), create);
+    assertTrue(attach.matches(".* --user \\d+:\\d+ .*"), attach);
+  }
+
+  @Test
+  @EnabledOnOs({OS.LINUX, OS.MAC})
+  @DisplayName("remaps a literal image without running it on the host")
+  void remapsLiteralImage(@TempDir final Path directory) throws Exception {
+    final var marker = directory.resolve("marker");
+    final var image = "example:$(touch " + marker + ")";
+    final var options = options(true, "node", image);
+    options.hostExpansion(false);
+    RemoteUser.resolve(new Docker(), options, CAPTURE);
+    assertEquals(RemoteUserMapping.REMAP, options.userMapping);
+    assertTrue(Files.readString(Path.of(options.containerfile)).startsWith("FROM " + image + "\n"),
+        options.containerfile);
+    assertFalse(Files.exists(marker), "a literal image ran on the host");
+  }
+
+  @Test
+  @EnabledOnOs({OS.LINUX, OS.MAC})
+  @DisplayName("pins keep-id from a literal image without running it on the host")
+  void pinsKeepIdFromLiteralImage(@TempDir final Path directory) {
+    final var marker = directory.resolve("marker");
+    final var image = "example:$(touch " + marker + ")";
+    final var options = keepId("node", image);
+    options.hostExpansion(false);
+    final var probes = new ArrayList<List<String>>();
+    RemoteUser.pinKeepId(new Podman(), options, args -> {
+      probes.add(args);
+      return CAPTURE.apply(args);
+    }, true);
+    assertTrue(probes.getFirst().contains(image), probes.toString());
+    assertFalse(Files.exists(marker), "a literal image ran on the host");
   }
 
   private static ShellOptions options(final boolean enabled, final String remoteUser, final String image) {

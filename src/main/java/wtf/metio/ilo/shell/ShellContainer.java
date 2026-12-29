@@ -5,7 +5,6 @@
 package wtf.metio.ilo.shell;
 
 import wtf.metio.ilo.cli.ContainerNaming;
-import wtf.metio.ilo.os.OSSupport;
 import wtf.metio.ilo.utils.Strings;
 
 import java.io.IOException;
@@ -60,12 +59,12 @@ final class ShellContainer {
 
   // visible for testing
   static String fingerprint(final ShellOptions options, final String projectDir) {
-    // The container is created from values run through host-shell expansion, so identity is computed
-    // over the same expanded strings: a value whose expansion changes (e.g. '${HOME}/cache' after HOME
-    // changes) yields a different name and a fresh container, rather than silently reusing a stale one
-    // built from a different definition. Only the fields the create/build commands actually expand are
-    // expanded here; workingDir, remoteUser and the booleans are used raw there too.
-    final var expand = OSSupport.expander();
+    // Identity is computed over the values as the create and build commands receive them, through the
+    // same expander: a value whose expansion changes (e.g. '${HOME}/cache' after HOME changes) yields a
+    // different name and a fresh container, rather than silently reusing a stale one built from a
+    // different definition. Only the fields the create/build commands expand are expanded here;
+    // workingDir, remoteUser and the booleans are used raw there too.
+    final var expand = options.expander();
     final var containerfile = expand.expand(options.containerfile);
     final var parts = new ArrayList<String>();
     parts.add(projectDir);

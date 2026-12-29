@@ -8,6 +8,7 @@ import picocli.CommandLine;
 import wtf.metio.ilo.devfile.DevfileYaml.Component;
 import wtf.metio.ilo.devfile.DevfileYaml.Container;
 import wtf.metio.ilo.devfile.DevfileYaml.Image;
+import wtf.metio.ilo.os.OSSupport;
 import wtf.metio.ilo.shell.ShellCommand;
 import wtf.metio.ilo.shell.ShellOptions;
 import wtf.metio.ilo.utils.Strings;
@@ -117,6 +118,11 @@ public final class DevfileCommand implements Callable<Integer> {
         ? optionsForPredefinedImage(component.container())
         : optionsForLocalDockerfile(component.image());
 
+    // The values of the devfile reach the runtime as written, so nothing in it runs on the host. Only the
+    // values given on the command line are expanded by the host shell.
+    opts.hostExpansion(false);
+    final var expand = OSSupport.expander();
+
     // A devfile session is meant to be entered interactively; a programmatically-built ShellOptions
     // defaults this to false, so it is set explicitly (picocli only defaults it for 'ilo shell').
     opts.interactive = true;
@@ -124,21 +130,21 @@ public final class DevfileCommand implements Callable<Integer> {
     opts.pull = options.pull;
     opts.removeImage = options.removeImage;
     opts.runtime = options.runtime;
-    opts.runtimeOptions = options.runtimeOptions;
-    opts.runtimePullOptions = options.runtimePullOptions;
+    opts.runtimeOptions = expand.expand(options.runtimeOptions);
+    opts.runtimePullOptions = expand.expand(options.runtimePullOptions);
     // A local Dockerfile's build args (NAME=VALUE) become '--build-arg' pairs, ahead of any explicit
     // --runtime-build-option so the user's CLI value can still override the devfile's.
-    opts.runtimeBuildOptions = buildOptions(options, component);
-    opts.runtimeRunOptions = options.runtimeRunOptions;
-    opts.runtimeCleanupOptions = options.runtimeCleanupOptions;
+    opts.runtimeBuildOptions = buildOptions(expand.expand(options.runtimeBuildOptions), component);
+    opts.runtimeRunOptions = expand.expand(options.runtimeRunOptions);
+    opts.runtimeCleanupOptions = expand.expand(options.runtimeCleanupOptions);
 
     return opts;
   }
 
-  // The build options for the session: each devfile 'dockerfile.args' entry expanded to a '--build-arg'
+  // The build options for the session: each devfile 'dockerfile.args' entry turned into a '--build-arg'
   // pair, followed by the explicit '--runtime-build-option' values. A predefined-image component
   // contributes no Dockerfile args.
-  private static List<String> buildOptions(final DevfileOptions options, final Component component) {
+  private static List<String> buildOptions(final List<String> runtimeBuildOptions, final Component component) {
     final var buildOptions = new ArrayList<String>();
     if (usesLocalDockerfile(component)) {
       for (final var arg : component.image().dockerfile().args()) {
@@ -146,9 +152,7 @@ public final class DevfileCommand implements Callable<Integer> {
         buildOptions.add(arg);
       }
     }
-    if (Objects.nonNull(options.runtimeBuildOptions)) {
-      buildOptions.addAll(options.runtimeBuildOptions);
-    }
+    buildOptions.addAll(runtimeBuildOptions);
     return buildOptions;
   }
 

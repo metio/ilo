@@ -11,6 +11,7 @@ import wtf.metio.devcontainer.MountObject;
 import wtf.metio.devcontainer.ShutdownAction;
 import wtf.metio.devcontainer.UserEnvProbe;
 import wtf.metio.ilo.compose.ComposeOptions;
+import wtf.metio.ilo.os.OSSupport;
 import wtf.metio.ilo.shell.ShellOptions;
 import wtf.metio.ilo.shell.ShellVolumeBehavior;
 import wtf.metio.ilo.utils.Strings;
@@ -26,8 +27,13 @@ import java.util.stream.Stream;
 
 final class DevcontainerOptionsMapper {
 
-  static ShellOptions shellOptions(final DevcontainerOptions options, final Devcontainer devcontainer, final Path devcontainerJson) {
+  // Every string of the file is resolved here with the specification's own variables, and --shell, the one
+  // free-form value from the command line, with the host shell. Host expansion is then switched off so no
+  // value of the file is evaluated on the host.
+  static ShellOptions shellOptions(final DevcontainerOptions options, final Devcontainer devcontainer,
+      final Path devcontainerJson, final DevcontainerVariables variables) {
     final var opts = new ShellOptions();
+    opts.hostExpansion(false);
     opts.interactive = true;
     opts.missingVolumes = ShellVolumeBehavior.CREATE;
     opts.debug = options.debug;
@@ -36,14 +42,14 @@ final class DevcontainerOptionsMapper {
     opts.fresh = options.fresh;
     // The devcontainer spec's overrideCommand defaults to true; only an explicit false opts out.
     opts.overrideCommand = !Boolean.FALSE.equals(devcontainer.overrideCommand());
-    opts.shell = options.shell;
+    opts.shell = OSSupport.expander().expand(options.shell);
     opts.runtime = options.shellRuntime;
     opts.mountProjectDir = options.mountProjectDir;
-    opts.remoteUser = user(devcontainer).orElse(null);
+    opts.remoteUser = user(devcontainer, variables).orElse(null);
     // The devcontainer spec's updateRemoteUserUID defaults to true; only an explicit false opts out.
     opts.updateRemoteUserUID = !Boolean.FALSE.equals(devcontainer.updateRemoteUserUID());
-    opts.image = devcontainer.image();
-    opts.workingDir = devcontainer.workspaceFolder();
+    opts.image = variables.substitute(devcontainer.image());
+    opts.workingDir = variables.substitute(devcontainer.workspaceFolder());
     // build.dockerfile and build.context are relative to the devcontainer.json file, so they are
     // resolved against its directory and made absolute: ilo runs the build from its own working
     // directory, which is not necessarily where the devcontainer.json lives (e.g. a .devcontainer/
@@ -51,34 +57,36 @@ final class DevcontainerOptionsMapper {
     final var baseDir = devcontainerJson.toAbsolutePath().getParent();
     opts.context = baseDir.resolve(Optional.ofNullable(devcontainer.build())
             .map(Build::context)
+            .map(variables::substitute)
             .filter(Strings::isNotBlank)
             .orElse("."))
         .normalize()
         .toString();
     opts.containerfile = Optional.ofNullable(devcontainer.build())
         .map(Build::dockerfile)
+        .map(variables::substitute)
         .filter(Strings::isNotBlank)
         .map(dockerfile -> baseDir.resolve(dockerfile).normalize().toString())
         .orElse("");
-    opts.ports = ports(devcontainer);
-    opts.variables = environment(devcontainer.containerEnv());
-    opts.remoteVariables = environment(devcontainer.remoteEnv());
+    opts.ports = ports(devcontainer, variables);
+    opts.variables = environment(devcontainer.containerEnv(), variables);
+    opts.remoteVariables = environment(devcontainer.remoteEnv(), variables);
     opts.shellArguments = shellArguments(devcontainer.userEnvProbe());
-    opts.workspaceMount = devcontainer.workspaceMount();
+    opts.workspaceMount = variables.substitute(devcontainer.workspaceMount());
     // The spec's shutdownAction defaults to stopping; only 'none' keeps the container up on exit.
     opts.keepRunningOnExit = ShutdownAction.none == devcontainer.shutdownAction();
-    opts.runtimeBuildOptions = buildOptions(devcontainer.build());
-    opts.runtimeRunOptions = runOptions(devcontainer);
+    opts.runtimeBuildOptions = buildOptions(devcontainer.build(), variables);
+    opts.runtimeRunOptions = runOptions(devcontainer, variables);
     return opts;
   }
 
-  // forwardPorts entries become '--publish' values; appPort entries are always passed through verbatim.
-  private static List<String> ports(final Devcontainer devcontainer) {
+  // forwardPorts entries become '--publish' values; appPort entries are passed through unchanged.
+  private static List<String> ports(final Devcontainer devcontainer, final DevcontainerVariables variables) {
     return Stream.concat(
-            Stream.ofNullable(devcontainer.forwardPorts()).flatMap(Collection::stream)
+            variables.substitute(devcontainer.forwardPorts()).stream()
                 .map(DevcontainerOptionsMapper::publishSpec)
                 .filter(Objects::nonNull),
-            Stream.ofNullable(devcontainer.appPort()).flatMap(Collection::stream))
+            variables.substitute(devcontainer.appPort()).stream())
         .toList();
   }
 
@@ -102,7 +110,7 @@ final class DevcontainerOptionsMapper {
   // Turns a name/value map (containerEnv or remoteEnv) into 'NAME=VALUE' pairs. An entry without a
   // value is dropped — rather than passed through as the literal 'NAME=null' — and a warning names it
   // so the drop is not mistaken for success.
-  private static List<String> environment(final Map<String, String> env) {
+  private static List<String> environment(final Map<String, String> env, final DevcontainerVariables variables) {
     Stream.ofNullable(env)
         .flatMap(map -> map.entrySet().stream())
         .filter(entry -> Objects.isNull(entry.getValue()))
@@ -111,41 +119,39 @@ final class DevcontainerOptionsMapper {
     return Stream.ofNullable(env)
         .flatMap(map -> map.entrySet().stream())
         .filter(entry -> Objects.nonNull(entry.getValue()))
-        .map(entry -> entry.getKey() + "=" + entry.getValue())
+        .map(entry -> entry.getKey() + "=" + variables.substitute(entry.getValue()))
         .toList();
   }
 
   // Each 'mounts' entry becomes a '--mount <spec>' run option. The string form already carries the
   // Docker '--mount' syntax and is forwarded verbatim; the object form is rendered from its fields so
   // the declared type is honored and a source-less (anonymous volume) entry is still emitted.
-  private static List<String> mounts(final Devcontainer devcontainer) {
+  private static List<String> mounts(final Devcontainer devcontainer, final DevcontainerVariables variables) {
     return Stream.ofNullable(devcontainer.mounts())
         .flatMap(Collection::stream)
-        .map(DevcontainerOptionsMapper::asMount)
+        .map(mount -> asMount(mount, variables))
         .filter(Objects::nonNull)
         .flatMap(spec -> Stream.of("--mount", spec))
         .toList();
   }
 
-  private static String asMount(final Mount mount) {
-    if (Strings.isNotBlank(mount.string())) {
-      return mount.string();
-    }
-    final var spec = Optional.ofNullable(mount.object())
-        .map(DevcontainerOptionsMapper::asMountSpec)
+  private static String asMount(final Mount mount, final DevcontainerVariables variables) {
+    final var spec = Optional.ofNullable(variables.substitute(mount.string()))
+        .filter(Strings::isNotBlank)
+        .or(() -> Optional.ofNullable(mount.object()).map(object -> asMountSpec(object, variables)))
         .filter(Strings::isNotBlank)
         .orElse(null);
     if (Objects.isNull(spec)) {
-      System.err.println("ilo ignores a devcontainer.json mount entry with no type, source, or target.");
+      System.err.println("ilo ignores a devcontainer.json mount entry that is blank or has no type, source, or target.");
     }
     return spec;
   }
 
-  private static String asMountSpec(final MountObject mount) {
+  private static String asMountSpec(final MountObject mount, final DevcontainerVariables variables) {
     final var fields = new ArrayList<String>();
     Optional.ofNullable(mount.type()).ifPresent(type -> fields.add("type=" + type));
-    Optional.ofNullable(mount.source()).filter(Strings::isNotBlank).ifPresent(source -> fields.add("source=" + source));
-    Optional.ofNullable(mount.target()).filter(Strings::isNotBlank).ifPresent(target -> fields.add("target=" + target));
+    Optional.ofNullable(variables.substitute(mount.source())).filter(Strings::isNotBlank).ifPresent(source -> fields.add("source=" + source));
+    Optional.ofNullable(variables.substitute(mount.target())).filter(Strings::isNotBlank).ifPresent(target -> fields.add("target=" + target));
     return String.join(",", fields);
   }
 
@@ -166,22 +172,22 @@ final class DevcontainerOptionsMapper {
 
   // build.args -> --build-arg NAME=VALUE, build.target -> --target, build.cacheFrom -> --cache-from,
   // build.options -> appended verbatim (they are already build-command CLI arguments).
-  private static List<String> buildOptions(final Build build) {
+  private static List<String> buildOptions(final Build build, final DevcontainerVariables variables) {
     final var args = new ArrayList<String>();
     if (Objects.nonNull(build)) {
       Optional.ofNullable(build.args()).ifPresent(map -> map.forEach((key, value) -> {
         args.add("--build-arg");
-        args.add(key + "=" + value);
+        args.add(key + "=" + variables.substitute(value));
       }));
-      Optional.ofNullable(build.target()).filter(target -> !target.isBlank()).ifPresent(target -> {
+      Optional.ofNullable(variables.substitute(build.target())).filter(target -> !target.isBlank()).ifPresent(target -> {
         args.add("--target");
         args.add(target);
       });
-      Stream.ofNullable(build.cacheFrom()).flatMap(Collection::stream).forEach(cache -> {
+      variables.substitute(build.cacheFrom()).forEach(cache -> {
         args.add("--cache-from");
         args.add(cache);
       });
-      Stream.ofNullable(build.options()).flatMap(Collection::stream).forEach(args::add);
+      args.addAll(variables.substitute(build.options()));
     }
     return args;
   }
@@ -189,49 +195,50 @@ final class DevcontainerOptionsMapper {
   // runArgs are forwarded verbatim, followed by the dedicated run-configuration knobs. The run-as user
   // is not added here: it is carried by shellOptions.remoteUser and applied by the resolved user mapping
   // (which also aligns its UID/GID with the host), so it is handled once for the shell and devcontainer.
-  private static List<String> runOptions(final Devcontainer devcontainer) {
+  private static List<String> runOptions(final Devcontainer devcontainer, final DevcontainerVariables variables) {
     final var args = new ArrayList<String>();
-    Stream.ofNullable(devcontainer.runArgs()).flatMap(Collection::stream).forEach(args::add);
+    args.addAll(variables.substitute(devcontainer.runArgs()));
     if (Boolean.TRUE.equals(devcontainer.init())) {
       args.add("--init");
     }
     if (Boolean.TRUE.equals(devcontainer.privileged())) {
       args.add("--privileged");
     }
-    Stream.ofNullable(devcontainer.capAdd()).flatMap(Collection::stream).forEach(capability -> {
+    variables.substitute(devcontainer.capAdd()).forEach(capability -> {
       args.add("--cap-add");
       args.add(capability);
     });
-    Stream.ofNullable(devcontainer.securityOpt()).flatMap(Collection::stream).forEach(option -> {
+    variables.substitute(devcontainer.securityOpt()).forEach(option -> {
       args.add("--security-opt");
       args.add(option);
     });
-    args.addAll(mounts(devcontainer));
+    args.addAll(mounts(devcontainer, variables));
     return args;
   }
 
   // containerUser overrides all in-container operations; remoteUser is the fallback for the shell.
-  private static Optional<String> user(final Devcontainer devcontainer) {
-    return Optional.ofNullable(devcontainer.containerUser())
+  private static Optional<String> user(final Devcontainer devcontainer, final DevcontainerVariables variables) {
+    return Optional.ofNullable(variables.substitute(devcontainer.containerUser()))
         .filter(user -> !user.isBlank())
-        .or(() -> Optional.ofNullable(devcontainer.remoteUser()).filter(user -> !user.isBlank()));
+        .or(() -> Optional.ofNullable(variables.substitute(devcontainer.remoteUser())).filter(user -> !user.isBlank()));
   }
 
-  static ComposeOptions composeOptions(final DevcontainerOptions options, final Devcontainer devcontainer, final Path devcontainerJson) {
+  static ComposeOptions composeOptions(final DevcontainerOptions options, final Devcontainer devcontainer,
+      final Path devcontainerJson, final DevcontainerVariables variables) {
     final var opts = new ComposeOptions();
+    opts.hostExpansion(false);
     opts.interactive = true;
     // dockerComposeFile entries are declared relative to the directory holding the devcontainer.json,
     // so each is resolved against that directory. The base is made absolute first so a bare filename
     // (no parent) still yields a directory to resolve against.
     final var baseDir = devcontainerJson.toAbsolutePath().getParent();
-    opts.file = Stream.ofNullable(devcontainer.dockerComposeFile())
-        .flatMap(Collection::stream)
+    opts.file = variables.substitute(devcontainer.dockerComposeFile()).stream()
         .map(baseDir::resolve)
         .map(Path::toString)
         .toList();
-    opts.service = devcontainer.service();
-    opts.runServices = devcontainer.runServices();
-    opts.shell = options.shell;
+    opts.service = variables.substitute(devcontainer.service());
+    opts.runServices = variables.substitute(devcontainer.runServices());
+    opts.shell = OSSupport.expander().expand(options.shell);
     opts.fresh = options.fresh;
     opts.debug = options.debug;
     opts.pull = options.pull;
