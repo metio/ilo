@@ -23,6 +23,8 @@ import wtf.metio.devcontainer.DevcontainerBuilder;
 import wtf.metio.devcontainer.Mount;
 import wtf.metio.devcontainer.UserEnvProbe;
 import wtf.metio.ilo.cli.Executables;
+import wtf.metio.ilo.errors.JsonParsingException;
+import wtf.metio.ilo.errors.RuntimeIOException;
 import wtf.metio.ilo.shell.Docker;
 import wtf.metio.ilo.shell.ShellOptions;
 
@@ -39,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertIterableEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DevcontainerCommandTest {
@@ -100,6 +103,26 @@ class DevcontainerCommandTest {
 
     assertEquals(CommandLine.ExitCode.USAGE, exitCode);
     assertTrue(systemErr.getText().contains("service"), systemErr.getText());
+  }
+
+  @Test
+  @DisplayName("reads a valid devcontainer.json")
+  void shouldParseValidJson(@TempDir final Path directory) throws IOException {
+    final var json = Files.writeString(directory.resolve("devcontainer.json"), "{\"image\":\"x\"}");
+    assertEquals("x", DevcontainerCommand.parse(json).image());
+  }
+
+  @Test
+  @DisplayName("reports a parsing failure for a malformed devcontainer.json")
+  void shouldRejectMalformedJson(@TempDir final Path directory) throws IOException {
+    final var json = Files.writeString(directory.resolve("devcontainer.json"), "{");
+    assertThrows(JsonParsingException.class, () -> DevcontainerCommand.parse(json));
+  }
+
+  @Test
+  @DisplayName("reports an I/O error for a devcontainer.json that cannot be read")
+  void shouldReportUnreadableJson(@TempDir final Path directory) {
+    assertThrows(RuntimeIOException.class, () -> DevcontainerCommand.parse(directory));
   }
 
   @Test

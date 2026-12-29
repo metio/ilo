@@ -13,7 +13,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 import wtf.metio.ilo.errors.DevfileYamlMissingException;
-import wtf.metio.ilo.errors.JsonParsingException;
+import wtf.metio.ilo.errors.DevfileYamlParsingException;
 import wtf.metio.ilo.errors.RuntimeIOException;
 
 import java.nio.file.Path;
@@ -129,7 +129,8 @@ class DevfileYamlParserTest {
   @DisplayName("reports a parsing failure for a malformed devfile")
   void shouldRejectMalformedYaml() {
     final var malformed = findYamlIn("malformed");
-    assertThrows(JsonParsingException.class, () -> parseDevfile(malformed));
+    final var exception = assertThrows(DevfileYamlParsingException.class, () -> parseDevfile(malformed));
+    assertEquals(109, exception.getExitCode(), "exitCode");
   }
 
   @Test

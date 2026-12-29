@@ -5,6 +5,7 @@
 package wtf.metio.ilo.devfile;
 
 import tools.jackson.core.JacksonException;
+import tools.jackson.core.exc.JacksonIOException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 import wtf.metio.ilo.devfile.DevfileYaml.Component;
@@ -13,7 +14,8 @@ import wtf.metio.ilo.devfile.DevfileYaml.Dockerfile;
 import wtf.metio.ilo.devfile.DevfileYaml.Env;
 import wtf.metio.ilo.devfile.DevfileYaml.Image;
 import wtf.metio.ilo.errors.DevfileYamlMissingException;
-import wtf.metio.ilo.errors.JsonParsingException;
+import wtf.metio.ilo.errors.DevfileYamlParsingException;
+import wtf.metio.ilo.errors.RuntimeIOException;
 import wtf.metio.ilo.utils.Streams;
 
 import java.nio.file.Path;
@@ -31,8 +33,10 @@ final class DevfileYamlParser {
   static DevfileYaml parseDevfile(final Path devfile) {
     try {
       return toDevfile(YAML.readTree(devfile.toFile()));
+    } catch (final JacksonIOException exception) {
+      throw new RuntimeIOException(exception.getCause());
     } catch (final JacksonException exception) {
-      throw new JsonParsingException(exception);
+      throw new DevfileYamlParsingException(exception);
     }
   }
 
@@ -72,7 +76,10 @@ final class DevfileYamlParser {
   private static List<Env> envs(final JsonNode node) {
     final var envs = new ArrayList<Env>();
     for (final var env : node) {
-      envs.add(new Env(text(env, "name"), text(env, "value")));
+      // A number or boolean is kept as the parser renders it (1.50 becomes 1.5, 1e3 becomes 1000.0), so a
+      // value that must stay verbatim has to be quoted. A null, missing, object, or array value stays
+      // null and is reported as having no value.
+      envs.add(new Env(text(env, "name"), env.path("value").asString(null)));
     }
     return envs;
   }
