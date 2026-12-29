@@ -19,6 +19,7 @@ import uk.org.webcompere.systemstubs.stream.SystemErr;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
@@ -193,13 +194,25 @@ class RemoteUserTest {
 
   @Test
   @DisplayName("falls back to the host user when the derived image cannot be written")
-  void remapWriteFailureFallsBackToHostUser(@TempDir final Path directory) throws Exception {
-    // A regular file as the temp dir makes the write fail on every OS (a missing path would be created
+  void remapWriteFailureFallsBackToHostUser(@TempDir final Path directory, final SystemErr systemErr) throws Exception {
+    // A regular file as the cache dir makes the write fail on every OS (a missing path would be created
     // silently on Windows).
     final var file = Files.createFile(directory.resolve("not-a-directory"));
-    properties.set("java.io.tmpdir", file.toString());
+    environment.set("XDG_CACHE_HOME", file.toString());
     final var options = options(true, "node", "python:3");
     assertEquals(RemoteUserMapping.HOST_USER, RemoteUser.prepareRemap(new Docker(), options, options.image, options.containerfile, CAPTURE, "1000", "1000"));
+    assertTrue(systemErr.getText().contains(file.toString()), systemErr.getText());
+  }
+
+  @Test
+  @EnabledOnOs({OS.LINUX, OS.MAC})
+  @DisplayName("names the reason when the cache directory is not private")
+  void remapWarnsAboutSharedCacheDirectory(final SystemErr systemErr) throws Exception {
+    final var shared = Files.createDirectories(RemoteUserImage.directory());
+    Files.setPosixFilePermissions(shared, PosixFilePermissions.fromString("rwxrwx---"));
+    final var options = options(true, "node", "python:3");
+    assertEquals(RemoteUserMapping.HOST_USER, RemoteUser.prepareRemap(new Docker(), options, options.image, options.containerfile, CAPTURE, "1000", "1000"));
+    assertTrue(systemErr.getText().contains("writable by other users"), systemErr.getText());
   }
 
   @Test

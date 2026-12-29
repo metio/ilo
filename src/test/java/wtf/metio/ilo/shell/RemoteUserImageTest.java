@@ -12,15 +12,19 @@ import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import uk.org.webcompere.systemstubs.environment.EnvironmentVariables;
 import uk.org.webcompere.systemstubs.jupiter.SystemStub;
 import uk.org.webcompere.systemstubs.jupiter.SystemStubsExtension;
 import uk.org.webcompere.systemstubs.properties.SystemProperties;
 import wtf.metio.ilo.errors.RuntimeIOException;
 
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -226,6 +230,126 @@ class RemoteUserImageTest {
           () -> assertEquals("untouched", Files.readString(sentinel)),
           () -> assertFalse(Path.of(options.containerfile).startsWith(planted), options.containerfile));
     }
+
+    @Test
+    @DisplayName("writes below the user's home when XDG_CACHE_HOME is blank")
+    void writesBelowHome() {
+      final var expected = home.resolve(".cache").resolve("ilo").resolve("remote-user");
+      assertEquals(expected, RemoteUserImage.directory());
+      assertEquals(expected, rewritten().getParent());
+    }
+
+    @Test
+    @DisplayName("writes below XDG_CACHE_HOME when it is set")
+    void writesBelowXdgCacheHome(@TempDir final Path cache) {
+      environment.set("XDG_CACHE_HOME", cache.toString());
+      final var expected = cache.resolve("ilo").resolve("remote-user");
+      assertEquals(expected, RemoteUserImage.directory());
+      assertEquals(expected, rewritten().getParent());
+    }
+
+    @Test
+    @EnabledOnOs({OS.LINUX, OS.MAC})
+    @DisplayName("creates the directory and the file for the owner only")
+    void createsPrivately() throws Exception {
+      final var file = rewritten();
+      assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file.getParent())));
+      assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)));
+    }
+
+    @Test
+    @DisplayName("yields the same path for the same definition and leaves no temp file")
+    void repeatable() throws Exception {
+      final var first = rewritten();
+      final var content = Files.readString(first);
+      assertEquals(first, rewritten());
+      assertEquals(content, Files.readString(first));
+      assertEquals(List.of(first), entries(first.getParent()));
+    }
+
+    @Test
+    @DisplayName("replaces an existing file that holds other content")
+    void replacesExistingFile() throws Exception {
+      final var file = rewritten();
+      Files.writeString(file, "FROM other\n");
+      assertTrue(Files.readString(rewritten()).startsWith("FROM python:3\n"));
+    }
+
+    @Test
+    @EnabledOnOs({OS.LINUX, OS.MAC})
+    @DisplayName("replaces a symlink at the file name instead of following it")
+    void replacesSymlink() throws Exception {
+      final var sentinel = Files.writeString(home.resolve("sentinel"), "untouched");
+      final var file = rewritten();
+      Files.delete(file);
+      Files.createSymbolicLink(file, sentinel);
+      assertEquals(file, rewritten());
+      assertEquals("untouched", Files.readString(sentinel));
+      assertFalse(Files.isSymbolicLink(file));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"rwxrwx---", "rwx---rwx"})
+    @EnabledOnOs({OS.LINUX, OS.MAC})
+    @DisplayName("refuses a directory other users can write to")
+    void refusesWritableDirectory(final String permissions) throws Exception {
+      final var directory = Files.createDirectories(RemoteUserImage.directory());
+      Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString(permissions));
+      assertThrows(RuntimeIOException.class, this::rewritten);
+      assertEquals(List.of(), entries(directory));
+    }
+
+    @Test
+    @EnabledOnOs({OS.LINUX, OS.MAC})
+    @DisplayName("refuses a symlink in place of the directory")
+    void refusesSymlinkedDirectory(@TempDir final Path target) throws Exception {
+      Files.createDirectories(RemoteUserImage.directory().getParent());
+      Files.createSymbolicLink(RemoteUserImage.directory(), target);
+      assertThrows(RuntimeIOException.class, this::rewritten);
+      assertEquals(List.of(), entries(target));
+    }
+
+    @Test
+    @EnabledOnOs({OS.LINUX, OS.MAC})
+    @DisplayName("accepts a directory other users can only read")
+    void acceptsReadableDirectory() throws Exception {
+      final var directory = Files.createDirectories(RemoteUserImage.directory());
+      Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("rwxr-xr-x"));
+      assertTrue(Files.exists(rewritten()));
+    }
+
+    @Test
+    @EnabledOnOs({OS.LINUX, OS.MAC})
+    @DisplayName("refuses a directory owned by another user")
+    void refusesForeignOwner() {
+      final var exception = assertThrows(FileSystemException.class,
+          () -> RemoteUserImage.requirePrivate(home, () -> "someone-else"));
+      assertTrue(exception.getMessage().contains("not owned"), exception.getMessage());
+    }
+
+    @Test
+    @EnabledOnOs({OS.LINUX, OS.MAC})
+    @DisplayName("refuses a regular file in place of the directory")
+    void refusesRegularFile() throws Exception {
+      final var file = Files.createFile(home.resolve("file"));
+      final var exception = assertThrows(FileSystemException.class,
+          () -> RemoteUserImage.requirePrivate(file, Files.getOwner(file)));
+      assertTrue(exception.getMessage().contains("not a directory"), exception.getMessage());
+    }
+
+    private Path rewritten() {
+      final var options = new ShellOptions();
+      options.image = "python:3";
+      options.remoteUser = "node";
+      RemoteUserImage.rewrite(options, options.image, options.containerfile, "1000", "1000");
+      return Path.of(options.containerfile);
+    }
+
+    private static List<Path> entries(final Path directory) throws Exception {
+      try (var files = Files.list(directory)) {
+        return files.toList();
+      }
+    }
   }
 
   @Nested
@@ -245,11 +369,11 @@ class RemoteUserImageTest {
 
     @Test
     @DisplayName("reports a generated containerfile that cannot be written")
-    void unwritableTempDirectory(@TempDir final Path directory, final SystemProperties properties) throws Exception {
-      // Point the temp dir at a regular file: creating a subdirectory under it fails on every OS,
+    void unwritableCacheDirectory(@TempDir final Path directory, final EnvironmentVariables environment) throws Exception {
+      // Point the cache dir at a regular file: creating a subdirectory under it fails on every OS,
       // whereas a non-existent path would be created silently on Windows.
       final var file = Files.createFile(directory.resolve("not-a-directory"));
-      properties.set("java.io.tmpdir", file.toString());
+      environment.set("XDG_CACHE_HOME", file.toString());
       final var options = new ShellOptions();
       options.image = "python:3";
       options.remoteUser = "node";

@@ -95,9 +95,9 @@ final class RemoteUser {
     try {
       RemoteUserImage.rewrite(options, image, containerfile, hostUid, hostGid);
       return RemoteUserMapping.REMAP;
-    } catch (final RuntimeIOException _) {
-      warn("ilo: could not prepare the remap image; running as your host UID/GID instead so project "
-          + "files stay owned by you.");
+    } catch (final RuntimeIOException exception) {
+      warn("ilo: could not prepare the remap image (" + reason(exception) + "); running as your host "
+          + "UID/GID instead so project files stay owned by you.");
       return RemoteUserMapping.HOST_USER;
     }
   }
@@ -160,6 +160,11 @@ final class RemoteUser {
   // name) and free of characters that would break or inject into the generated Containerfile.
   private static boolean isRemappableName(final String user) {
     return user != null && user.matches("[A-Za-z_][A-Za-z0-9._-]*");
+  }
+
+  private static String reason(final RuntimeIOException exception) {
+    final var cause = exception.getCause();
+    return cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage();
   }
 
   private static void warn(final String message) {

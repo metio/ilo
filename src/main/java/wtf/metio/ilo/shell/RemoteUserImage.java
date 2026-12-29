@@ -9,9 +9,19 @@ import wtf.metio.ilo.utils.Strings;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileSystemException;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.FileAttribute;
+import java.nio.file.attribute.PosixFileAttributes;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.file.attribute.UserPrincipal;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
@@ -37,6 +47,12 @@ final class RemoteUserImage {
           + "chown -R %NEW_UID%:%NEW_GID% \"$(getent passwd %USER% | cut -d: -f6)\" || true; "
           + "else echo \"ilo: usermod/groupmod unavailable; skipping UID/GID remap for %USER%\"; fi; "
           + "else echo \"ilo: user %USER% not found; skipping UID/GID remap\"; fi";
+
+  // POSIX permissions and owners do not exist on every file system (e.g. Windows), where the cache
+  // directory already sits in the user's own profile.
+  private static final boolean POSIX = FileSystems.getDefault().supportedFileAttributeViews().contains("posix");
+  private static final FileAttribute<?>[] OWNER_ONLY_DIRECTORY = ownerOnly("rwx------");
+  private static final FileAttribute<?>[] OWNER_ONLY_FILE = ownerOnly("rw-------");
 
   /**
    * Extracts the user name from a {@code {{.Config.User}}} image-inspect result. A {@code user:group}
@@ -129,19 +145,91 @@ final class RemoteUserImage {
 
   // Written to a deterministic path so the same definition yields the same file across runs, keeping
   // the container fingerprint (which includes the Containerfile path and contents) stable for reuse.
-  // The file lives under a per-user subdirectory of the temp dir so two users on a shared host never
-  // collide on the same path.
+  // The directory is private to the user, so nobody else can plant or swap the file between this write
+  // and the build that reads it. The content goes to a temp file that is renamed into place, because a
+  // rename replaces whatever holds the name while a direct write would follow a symlink there.
   private static Path write(final String content) {
-    final var directory = Paths.get(System.getProperty("java.io.tmpdir"),
-        "ilo-" + System.getProperty("user.name", "user"));
+    final var directory = directory();
     try {
-      Files.createDirectories(directory);
-      final var file = directory.resolve("remote-user-" + hash(content) + ".containerfile");
-      Files.writeString(file, content);
-      return file;
+      Files.createDirectories(directory, OWNER_ONLY_DIRECTORY);
+      final var temp = Files.createTempFile(directory, "remote-user-", ".tmp", OWNER_ONLY_FILE);
+      try {
+        if (POSIX) {
+          // The owner of a file this process just created is the current user, whatever user.name says.
+          requirePrivate(directory, Files.getOwner(temp, LinkOption.NOFOLLOW_LINKS));
+        }
+        Files.writeString(temp, content);
+        final var file = directory.resolve("remote-user-" + hash(content) + ".containerfile");
+        move(temp, file);
+        return file;
+      } catch (final IOException exception) {
+        Files.deleteIfExists(temp);
+        throw exception;
+      }
     } catch (final IOException exception) {
       throw new RuntimeIOException(exception);
     }
+  }
+
+  /**
+   * The directory holding the generated Containerfiles. It doubles as the build context of an
+   * image-based environment, so nothing else may be stored in it.
+   *
+   * @return The per-user cache directory, which may not exist yet.
+   */
+  // visible for testing
+  static Path directory() {
+    final var xdgCacheHome = System.getenv("XDG_CACHE_HOME");
+    final var base = Strings.isNotBlank(xdgCacheHome)
+        ? Paths.get(xdgCacheHome)
+        : Paths.get(System.getProperty("user.home"), ".cache");
+    return base.resolve("ilo").resolve("remote-user");
+  }
+
+  /**
+   * Refuses a directory in which another user could create, replace or redirect files.
+   *
+   * @param directory The directory to check, without following a symlink in its place.
+   * @param self      The current user.
+   * @throws IOException When the directory is not private to the current user or cannot be read.
+   */
+  // visible for testing
+  static void requirePrivate(final Path directory, final UserPrincipal self) throws IOException {
+    final var attributes = Files.readAttributes(directory, PosixFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+    if (attributes.isSymbolicLink()) {
+      throw refusal(directory, "is a symbolic link");
+    }
+    if (!attributes.isDirectory()) {
+      throw refusal(directory, "is not a directory");
+    }
+    if (!attributes.owner().equals(self)) {
+      throw refusal(directory, "is not owned by you");
+    }
+    final var permissions = attributes.permissions();
+    if (permissions.contains(PosixFilePermission.GROUP_WRITE)
+        || permissions.contains(PosixFilePermission.OTHERS_WRITE)) {
+      throw refusal(directory, "is writable by other users");
+    }
+  }
+
+  private static FileSystemException refusal(final Path directory, final String reason) {
+    return new FileSystemException(directory.toString(), null, reason);
+  }
+
+  // Atomic where the file system supports it; otherwise a plain replace, which still never writes
+  // through an existing file or symlink.
+  private static void move(final Path temp, final Path file) throws IOException {
+    try {
+      Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+    } catch (final AtomicMoveNotSupportedException _) {
+      Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
+    }
+  }
+
+  private static FileAttribute<?>[] ownerOnly(final String permissions) {
+    return POSIX
+        ? new FileAttribute<?>[]{PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString(permissions))}
+        : new FileAttribute<?>[0];
   }
 
   private static String read(final String containerfile) {
