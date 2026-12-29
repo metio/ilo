@@ -4,12 +4,15 @@
  */
 package wtf.metio.ilo.shell;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
+import uk.org.webcompere.systemstubs.environment.EnvironmentVariables;
+import uk.org.webcompere.systemstubs.jupiter.SystemStub;
 import uk.org.webcompere.systemstubs.jupiter.SystemStubsExtension;
 import uk.org.webcompere.systemstubs.properties.SystemProperties;
 import uk.org.webcompere.systemstubs.stream.SystemErr;
@@ -47,6 +50,21 @@ class RemoteUserTest {
     }
     return "";
   };
+
+  @SystemStub
+  private EnvironmentVariables environment;
+
+  @SystemStub
+  private SystemProperties properties;
+
+  @TempDir
+  private Path cache;
+
+  @BeforeEach
+  void isolateCache() {
+    environment.set("XDG_CACHE_HOME", cache.toString());
+    properties.set("user.home", cache.toString());
+  }
 
   @Test
   @DisplayName("maps nothing when the feature is disabled")
@@ -175,7 +193,7 @@ class RemoteUserTest {
 
   @Test
   @DisplayName("falls back to the host user when the derived image cannot be written")
-  void remapWriteFailureFallsBackToHostUser(@TempDir final Path directory, final SystemProperties properties) throws Exception {
+  void remapWriteFailureFallsBackToHostUser(@TempDir final Path directory) throws Exception {
     // A regular file as the temp dir makes the write fail on every OS (a missing path would be created
     // silently on Windows).
     final var file = Files.createFile(directory.resolve("not-a-directory"));

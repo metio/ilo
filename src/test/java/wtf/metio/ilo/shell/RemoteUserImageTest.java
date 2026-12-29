@@ -4,20 +4,27 @@
  */
 package wtf.metio.ilo.shell;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
+import uk.org.webcompere.systemstubs.environment.EnvironmentVariables;
+import uk.org.webcompere.systemstubs.jupiter.SystemStub;
 import uk.org.webcompere.systemstubs.jupiter.SystemStubsExtension;
 import uk.org.webcompere.systemstubs.properties.SystemProperties;
 import wtf.metio.ilo.errors.RuntimeIOException;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -143,7 +150,23 @@ class RemoteUserImageTest {
 
   @Nested
   @DisplayName("rewrite")
+  @ExtendWith(SystemStubsExtension.class)
   class Rewrite {
+
+    @SystemStub
+    private EnvironmentVariables environment;
+
+    @SystemStub
+    private SystemProperties properties;
+
+    @TempDir
+    private Path home;
+
+    @BeforeEach
+    void isolateCache() {
+      environment.set("XDG_CACHE_HOME", "");
+      properties.set("user.home", home.toString());
+    }
 
     @Test
     @DisplayName("points an image-based environment at a generated containerfile and derived tag")
@@ -180,6 +203,28 @@ class RemoteUserImageTest {
           () -> assertTrue(Files.readString(Path.of(options.containerfile)).contains("usermod -o -u 501 -g 20 node")),
           () -> assertEquals("/project", options.context, "keeps the original build context"));
       Files.deleteIfExists(base);
+    }
+
+    @Test
+    @EnabledOnOs({OS.LINUX, OS.MAC})
+    @DisplayName("ignores a directory another user planted in the shared temp dir")
+    void ignoresPlantedTempDirectory(@TempDir final Path shared) throws Exception {
+      properties.set("java.io.tmpdir", shared.toString());
+      final var sentinel = Files.writeString(home.resolve("sentinel"), "untouched");
+      final var planted = Files.createDirectory(shared.resolve("ilo-" + System.getProperty("user.name")));
+      Files.setPosixFilePermissions(planted, PosixFilePermissions.fromString("rwxrwxrwx"));
+      final var hash = RemoteUserImage.tag(RemoteUserImage.containerfile("python:3", null, "node", "1000", "1000"))
+          .substring("ilo-remote-user:".length());
+      Files.createSymbolicLink(planted.resolve("remote-user-" + hash + ".containerfile"), sentinel);
+      final var options = new ShellOptions();
+      options.image = "python:3";
+      options.remoteUser = "node";
+
+      RemoteUserImage.rewrite(options, options.image, options.containerfile, "1000", "1000");
+
+      assertAll("planted directory",
+          () -> assertEquals("untouched", Files.readString(sentinel)),
+          () -> assertFalse(Path.of(options.containerfile).startsWith(planted), options.containerfile));
     }
   }
 
